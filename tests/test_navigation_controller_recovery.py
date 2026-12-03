@@ -69,8 +69,8 @@ void showFailure(String d,Runnable r,Runnable f){error=d;retry=r;fullscreen=f;} 
 void showFullscreenOnly(String d,Runnable r){} }
 class CompactStartupClient {static void suppressForBoot(android.app.Activity a){} static boolean automaticAllowed(android.app.Activity a){return true;}
 static CompactStartupClient latest;static Snapshot next=Snapshot.known();
-static final class Snapshot {final boolean compatible,enabled,rendererReady;boolean acquisitionEnded;final int task;
-Snapshot(boolean c,boolean e,boolean r,int t){compatible=c;enabled=e;rendererReady=r;task=t;acquisitionEnded=false;}
+static final class Snapshot {final boolean compatible,enabled,rendererReady,consentKnown,providerAvailable;boolean acquisitionEnded;final int task;
+Snapshot(boolean c,boolean e,boolean r,int t){compatible=c;consentKnown=c;providerAvailable=c;enabled=e;rendererReady=r;task=t;acquisitionEnded=false;}
 boolean surfaceMatches(int w,int h){return rendererReady;} static Snapshot unknown(){return new Snapshot(false,false,false,-1);}static Snapshot known(){return new Snapshot(true,true,true,42);}}
 private final java.util.function.Consumer<Snapshot> callback;
 CompactStartupClient(android.app.Activity a,java.util.function.Consumer<Snapshot> c){callback=c;latest=this;}

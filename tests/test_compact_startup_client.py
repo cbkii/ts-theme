@@ -54,14 +54,15 @@ import android.os.*;import android.content.*;import java.util.concurrent.*;
 public class Harness{
 static void check(boolean b){if(!b)throw new AssertionError();}
 static void waitFor(java.util.function.BooleanSupplier condition)throws Exception{long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);while(!condition.getAsBoolean()){if(System.nanoTime()>end)throw new AssertionError("worker did not run");Thread.sleep(1);}}
+static void pumpUntil(java.util.function.BooleanSupplier condition)throws Exception{waitFor(()->{Handler.until(SystemClock.now);return condition.getAsBoolean();});}
 public static void main(String[] args)throws Exception{
 var sized=new CompactStartupClient.Snapshot(true,true,true,42,600,300);
 check(sized.surfaceMatches(640,360));check(!sized.surfaceMatches(500,360));
 check(!new CompactStartupClient.Snapshot(true,true,true,42,0,0).surfaceMatches(640,360));
 int[] callbacks={0};CompactStartupClient c=new CompactStartupClient(new Context(),s->{check(!s.compatible);callbacks[0]++;});
 ContentResolver.block=true;c.watch();waitFor(()->ContentResolver.observes.get()==1);
-Handler.until(2000);check(callbacks[0]==1);Handler.until(2500);waitFor(()->ContentResolver.observes.get()==2);
-Handler.until(4500);Handler.until(5500);check(callbacks[0]==3);check(ContentResolver.observes.get()==2);
+Handler.until(2000);pumpUntil(()->callbacks[0]==1);Handler.until(2500);waitFor(()->ContentResolver.observes.get()==2);
+Handler.until(4500);pumpUntil(()->callbacks[0]==2);Handler.until(5500);pumpUntil(()->callbacks[0]==3);check(ContentResolver.observes.get()==2);
 // Both timed-out calls may recover after several failures. Observation must resume
 // inside the boot window rather than stopping permanently after the third refusal.
 ContentResolver.block=false;ContentResolver.release.countDown();
@@ -74,7 +75,7 @@ for(int retry=0;retry<5&&ContentResolver.observes.get()<3;retry++){
  Handler.until(7000+retry*3000);
  waitFor(()->{try{return ContentResolver.observes.get()>=3||!busy.getBoolean(c);}catch(Exception e){throw new AssertionError(e);}});
 }
-check(ContentResolver.observes.get()==3);waitFor(()->pool.getActiveCount()==0);Handler.until(SystemClock.now);check(callbacks[0]>=4);
+check(ContentResolver.observes.get()==3);waitFor(()->pool.getActiveCount()==0);pumpUntil(()->callbacks[0]>=4);
 int completedCallbacks=callbacks[0];long checkpoint=SystemClock.now+500;
 // Saturated cleanup is harmless, as is canonical HOME redirect followed by onDestroy.
 c.close();c.close();ContentResolver.release.countDown();Thread.sleep(20);Handler.until(checkpoint);check(callbacks[0]==completedCallbacks);
@@ -110,13 +111,21 @@ for(Boolean consent:new Boolean[]{true,false,null}) {
  CompactStartupConsent.next=consent;boolean[] got={false};
  CompactStartupClient cold=new CompactStartupClient(new Context(),s->{
   check(!s.rendererReady&&s.task<0);check(s.compatible==(consent!=null));
-  if(consent!=null)check(s.consentOnly&&s.enabled==consent);got[0]=true;
+  if(consent!=null)check(s.consentOnly&&s.consentKnown&&!s.providerAvailable&&s.enabled==consent);got[0]=true;
  });
  int previous=ContentResolver.observes.get();cold.watch();waitFor(()->ContentResolver.observes.get()>previous);
  var coldPool=(java.util.concurrent.ThreadPoolExecutor)field.get(cold);waitFor(()->coldPool.getActiveCount()==0);
- Handler.until(SystemClock.now);check(got[0]);cold.close();
+ pumpUntil(()->got[0]);cold.close();
 }
-System.out.println("PASS actual client timeout/replacement/saturation/off-main-auth/double-close");}}
+// A genuinely stuck provider must not starve independently authenticated cold consent.
+CompactStartupConsent.next=true;ContentResolver.block=true;ContentResolver.release=new CountDownLatch(1);
+boolean[] accepted={false};CompactStartupClient blocked=new CompactStartupClient(new Context(),s->{
+ if(s.consentOnly){check(s.consentKnown&&!s.providerAvailable&&s.enabled&&!s.rendererReady);accepted[0]=true;}
+});
+int beforeBlocked=ContentResolver.observes.get();blocked.watch();waitFor(()->ContentResolver.observes.get()>beforeBlocked);
+Handler.until(SystemClock.now+2000);pumpUntil(()->accepted[0]);blocked.close();
+ContentResolver.block=false;ContentResolver.release.countDown();CompactStartupConsent.next=null;
+System.out.println("PASS actual client timeout/replacement/saturation/off-main-auth/double-close/independent cold consent");}}
 ''',
         }
         files['CompactStartupClient.java'] = (ROOT / 'launcher/src/main/java/com/cbkii/ts18launcher/CompactStartupClient.java').read_text()

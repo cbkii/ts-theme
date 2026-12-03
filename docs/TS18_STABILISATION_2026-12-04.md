@@ -22,6 +22,10 @@ An accepted/uncertain service-only Music launch is observed under its original d
 
 Retain the exact held task when the guarded helper observes a legitimate Maps non-map Activity. Duplicate peer snapshots and repeated HOME layout/visibility callbacks no longer trigger task reconciliation. A real HOME return, changed map lifecycle/task observation, explicit request or configuration change rechecks the task. The controller harness measures total status/resume/verify calls over 40 identical events rather than merely counting launches. Physical qualification remains NOT_RUN.
 
+## Independent consent acquisition (WP2)
+
+The live provider retains its two-second deadline. A failed or timed-out provider phase can now hand off to a separate single-worker cold consent phase with at most 1.5 seconds and the original 45-second window. No queued root work; late results cannot win a newer request. An authenticated peer invalidation prevents a raced cold receipt from authorising launch. Prior affirmative consent is retained only as diagnostic history; new launch authority fails closed until a current receipt is accepted. Distinct consentKnown/providerAvailable fields prevent a cold preference read qualifying a renderer. The host harness covers a blocked provider with successful independent cold consent. Final-head CI and physical qualification outstanding.
+
 ## Not yet complete
 
-Further lifecycle rearming and explicit-action audit, separate consent freshness/provider state, current renderer-generation qualification, after-deadline media completion classification, command acknowledgement, diagnostics and final paired artefacts remain open. Cold bind cause, native black-map cause and transient input interception remain evidence-gated. Do not treat this first slice as a stable candidate. No claim of audible or physical acceptance.
+Further lifecycle rearming and explicit-action audit, current renderer-generation qualification, after-deadline media completion classification, command acknowledgement, diagnostics and final paired artefacts remain open. Cold bind cause, native black-map cause and transient input interception remain evidence-gated. Do not treat this first slice as a stable candidate. No claim of audible or physical acceptance.

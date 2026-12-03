@@ -149,7 +149,7 @@ final class NavigationWindowController {
         String policy = explicitRequestActive() ? "manual"
                 : !NavigationProvider.ORGANIC_MAPS_INCAR.equals(selectedPackage()) ? "manual"
                 : !automaticColdYielded && CompactStartupClient.automaticAllowed(activity)
-                        && compactSnapshot.compatible && compactSnapshot.enabled
+                        && compactSnapshot.consentKnown && compactSnapshot.enabled
                     ? "automatic" : "deny";
         backend.setColdLaunchPolicy(policy);
     }
@@ -207,7 +207,7 @@ final class NavigationWindowController {
     boolean startupNavigationReady() {
         return state == State.WINDOWED && !needsValidation && !needsPresentation
                 && (!NavigationProvider.ORGANIC_MAPS_INCAR.equals(activePackage)
-                    || compactSnapshot.compatible && compactSnapshot.rendererReady && compactSnapshot.task == activeTaskId);
+                    || compactSnapshot.providerAvailable && compactSnapshot.rendererReady && compactSnapshot.task == activeTaskId);
     }
 
     private void reportStartupReadiness(String boundary) {
@@ -255,7 +255,8 @@ final class NavigationWindowController {
         compactStartup = new CompactStartupClient(activity, snapshot -> {
             boolean lostRenderer = compactSnapshot.rendererReady && (!snapshot.compatible
                     || !snapshot.rendererReady || snapshot.task != activeTaskId);
-            boolean changed = compactSnapshot.compatible != snapshot.compatible
+            boolean changed = compactSnapshot.consentKnown != snapshot.consentKnown
+                    || compactSnapshot.providerAvailable != snapshot.providerAvailable
                     || compactSnapshot.enabled != snapshot.enabled
                     || compactSnapshot.rendererReady != snapshot.rendererReady || compactSnapshot.task != snapshot.task
                     || compactSnapshot.acquisitionEnded != snapshot.acquisitionEnded;
@@ -264,8 +265,8 @@ final class NavigationWindowController {
                         || (snapshot.rendererReady && !compactSnapshot.rendererReady)))
                 heldUserActivityTask = -1;
             compactSnapshot = snapshot;
-            compactResolved = snapshot.compatible;
-            if (!startupConsentObserved && snapshot.compatible && snapshot.enabled) {
+            compactResolved = snapshot.consentKnown;
+            if (!startupConsentObserved && snapshot.consentKnown && snapshot.enabled) {
                 startupConsentObserved = true;
                 if (activeTaskId <= 0 && activeOperationId == 0) recovery.reset();
             }
@@ -745,7 +746,7 @@ final class NavigationWindowController {
     private void beginReacquisitionGeneration() { heldUserActivityTask = -1; authorityGeneration++; recovery.reset(); observationOnly = false; repairedObservation = ""; cancelRecovery(); clearFailureLatch(); needsValidation = true; needsPresentation = true; }
 
     private boolean peerSurfaceMatches(int task, NavigationWindowBounds target) {
-        return target != null && compactSnapshot.compatible && compactSnapshot.task == task
+        return target != null && compactSnapshot.providerAvailable && compactSnapshot.task == task
                 // Outer task bounds are helper-verified. Maps independently verifies its content
                 // geometry; caption bars/insets need not equal the map-container dimensions.
                 && compactSnapshot.surfaceMatches(target.right - target.left, target.bottom - target.top);
