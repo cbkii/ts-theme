@@ -35,6 +35,9 @@ final class NavigationWindowController {
     private boolean fullscreenGoal;
     private boolean retryRequested;
     private boolean observationOnly;
+    // A legitimate peer Activity is not a failed map presentation. Hold this exact
+    // managed task until a real authority or map-lifecycle edge warrants rechecking.
+    private int heldUserActivityTask = -1;
     private String repairedObservation = "";
     private boolean homeStopped = true;
     private boolean normalBootstrapInFlight;
@@ -256,6 +259,10 @@ final class NavigationWindowController {
                     || compactSnapshot.enabled != snapshot.enabled
                     || compactSnapshot.rendererReady != snapshot.rendererReady || compactSnapshot.task != snapshot.task
                     || compactSnapshot.acquisitionEnded != snapshot.acquisitionEnded;
+            if (heldUserActivityTask > 0 && snapshot.compatible
+                    && ((snapshot.task > 0 && snapshot.task != heldUserActivityTask)
+                        || (snapshot.rendererReady && !compactSnapshot.rendererReady)))
+                heldUserActivityTask = -1;
             compactSnapshot = snapshot;
             compactResolved = snapshot.compatible;
             if (!startupConsentObserved && snapshot.compatible && snapshot.enabled) {
@@ -295,6 +302,14 @@ final class NavigationWindowController {
 
     void onHomeVisible() {
         if (state == State.DESTROYED) return;
+        // Repeated layout/visibility callbacks are not new HOME admissions. A real
+        // stop/start or overlay exit can recheck the held task, as can explicit Retry.
+        if (heldUserActivityTask > 0 && !homeStopped && uiState.canPresentNavigation()
+                && configuredPackage.equals(selectedPackage())
+                && configuredMode.equals(HomeNavigationSurfacePolicy.mode(activity))
+                && testingProfile.equals(TestingProfiles.navigation(activity) + "/" + TestingProfiles.transition(activity)))
+            return;
+        if (startupPresentationLease == null) heldUserActivityTask = -1;
         // onStart can run during a masked source handoff. That lifecycle edge is
         // not authority to undo an actual operator yield or supersede an explicit goal.
         if (startupPresentationLease == null) {
@@ -441,6 +456,7 @@ final class NavigationWindowController {
         if ("N0".equals(TestingProfiles.navigation(activity))) return openNormally(location);
         cancelRecovery(); overlayGate.cancel(); externalLaunchGeneration++;
         normalBootstrapInFlight = false;
+        heldUserActivityTask = -1;
         fullscreenGoal = true; retryRequested = false; observationOnly = false; repairedObservation = ""; pendingDeparture = false;
         pendingFullscreenLocation = location;
         pendingSuspendReason = ""; String pkg = selectedPackage();
@@ -500,6 +516,8 @@ final class NavigationWindowController {
             panel.showFullscreenOnly("N0 · Normal opening", () -> openNormally(null)); return;
         }
         if (isFailureLatched()) { showLatchedFailure(); return; }
+        if (heldUserActivityTask > 0 && heldUserActivityTask == activeTaskId && !force && !fullscreenGoal)
+            return;
         if (observationOnly) { observeRecovery(); return; }
         if (fullscreenGoal) { openFullscreenNow(selectedPackage(), pendingFullscreenLocation); return; }
         if (HomeNavigationSurfacePolicy.FULLSCREEN.equals(configuredMode)) { state = State.IDLE; panel.showFullscreenOnly(label(configuredPackage), () -> openFullscreen(null)); return; }
@@ -603,6 +621,7 @@ final class NavigationWindowController {
 
     private void adoptAuthority(String mode, String packageName) {
         boolean packageChanged = !packageName.equals(configuredPackage);
+        heldUserActivityTask = -1;
         configuredMode = mode; configuredPackage = packageName; authorityGeneration++; recovery.reset(); observationOnly = false; repairedObservation = ""; cancelRecovery(); clearFailureLatch(); needsValidation = true; needsPresentation = true; appliedBounds = null;
         if (packageChanged) { activePackage = packageName; activeTaskId = -1; }
         if (!HomeNavigationSurfacePolicy.NATIVE_WINDOW.equals(mode) && activeTaskId <= 0) { backendMode = ""; destroyBackendInstance(); }
@@ -701,6 +720,8 @@ final class NavigationWindowController {
         cancelRecovery(); recovery.reset(); clearFailureLatch();
         observationOnly = false; repairedObservation = ""; normalBootstrapInFlight = false; lastHelperCode = "";
         if (taskId > 0) { activePackage = pkg; activeTaskId = taskId; }
+        heldUserActivityTask = activeTaskId;
+        pendingReconcile = false;
         needsValidation = true; needsPresentation = true; state = State.SUSPENDED;
         if (uiState.canPresentNavigation())
             panel.showStarting(label(pkg), "Open in Maps · return to the map to show it here");
@@ -721,7 +742,7 @@ final class NavigationWindowController {
         if (uiState.canPresentNavigation()) reconcile(false);
     }
 
-    private void beginReacquisitionGeneration() { authorityGeneration++; recovery.reset(); observationOnly = false; repairedObservation = ""; cancelRecovery(); clearFailureLatch(); needsValidation = true; needsPresentation = true; }
+    private void beginReacquisitionGeneration() { heldUserActivityTask = -1; authorityGeneration++; recovery.reset(); observationOnly = false; repairedObservation = ""; cancelRecovery(); clearFailureLatch(); needsValidation = true; needsPresentation = true; }
 
     private boolean peerSurfaceMatches(int task, NavigationWindowBounds target) {
         return target != null && compactSnapshot.compatible && compactSnapshot.task == task
@@ -1006,7 +1027,7 @@ final class NavigationWindowController {
     private static boolean acceptIdentity(NavigationHelperResult result, String pkg, int expectedTask) { if (!result.success || result.userId != AndroidUserId.current() || result.taskId <= 0 || !pkg.equals(result.packageName)) return false; if (expectedTask > 0 && result.taskId != expectedTask) return false; return componentMatches(result.component, pkg); }
     private static boolean componentMatches(String component, String pkg) { return component != null && !component.isEmpty() && !"unknown".equals(component) && component.startsWith(pkg + "/"); }
     private void retainObservedTask(NavigationHelperResult result, String pkg) { if (result != null) Log.i(TAG, "observation attempt=" + nextTransactionId + " code=" + result.code + " phase=" + result.phase + " task=" + result.taskId + " mode=" + result.windowingMode + " visible=" + result.windowVisible + " drawn=" + result.windowDrawn); if (result == null || (!result.success && !NavigationRecoveryPolicy.recoverable(result.code))) return; if (result.userId == AndroidUserId.current() && result.taskId > 0 && pkg.equals(result.packageName) && componentMatches(result.component, pkg)) { activePackage = pkg; activeTaskId = result.taskId; } }
-    private void markWindowed(NavigationHelperResult result, String pkg, NavigationWindowBounds target) { clearExplicitAdmission(); normalBootstrapInFlight = false; if (!target.equals(bounds)) { needsValidation = true; needsPresentation = true; pendingReconcile = true; return; } activePackage = pkg; activeTaskId = result.taskId; backendMode = HomeNavigationSurfacePolicy.NATIVE_WINDOW; state = State.WINDOWED; lastHelperCode = ""; observationOnly = false; repairedObservation = ""; cancelRecovery(); recovery.reset(); appliedBounds = target; needsValidation = false; needsPresentation = false; clearFailureLatch(); reportStartupReadiness("renderer-evidence-pending"); compactStartup.refresh(); if (uiState.canPresentNavigation()) { showWindowedStatus(pkg, result.taskId, target); finishPresentationCallback(true); } Log.i(TAG, "windowed package=" + pkg + " task=" + result.taskId + " stack=" + result.stackId + " mode=" + result.windowingMode + " bounds=" + result.bounds + " launched=" + result.launched + " transaction=" + result.transactionId); }
+    private void markWindowed(NavigationHelperResult result, String pkg, NavigationWindowBounds target) { heldUserActivityTask = -1; clearExplicitAdmission(); normalBootstrapInFlight = false; if (!target.equals(bounds)) { needsValidation = true; needsPresentation = true; pendingReconcile = true; return; } activePackage = pkg; activeTaskId = result.taskId; backendMode = HomeNavigationSurfacePolicy.NATIVE_WINDOW; state = State.WINDOWED; lastHelperCode = ""; observationOnly = false; repairedObservation = ""; cancelRecovery(); recovery.reset(); appliedBounds = target; needsValidation = false; needsPresentation = false; clearFailureLatch(); reportStartupReadiness("renderer-evidence-pending"); compactStartup.refresh(); if (uiState.canPresentNavigation()) { showWindowedStatus(pkg, result.taskId, target); finishPresentationCallback(true); } Log.i(TAG, "windowed package=" + pkg + " task=" + result.taskId + " stack=" + result.stackId + " mode=" + result.windowingMode + " bounds=" + result.bounds + " launched=" + result.launched + " transaction=" + result.transactionId); }
     private static void logCapabilityEvidence(NavigationHelperResult result) { if (!result.success) Log.w(TAG, "helper failure: " + result.raw); if (result.helpExit < 0 && result.launchExit < 0) return; Log.i(TAG, "native launch evidence code=" + result.code + " helpExit=" + result.helpExit + " helpWindowingMode=" + result.helpWindowingMode + " helpDisplay=" + result.helpDisplay + " launchExit=" + result.launchExit); }
     private void showWindowedStatus(String pkg, int taskId, NavigationWindowBounds target) { // Physical visibility and touch are not inferred from Android task identity/bounds alone; exact-device qualification remains required.
         panel.showConfigured("", () -> openFullscreen(null)); }

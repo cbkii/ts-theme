@@ -18,6 +18,10 @@ The staging transaction owns a unique object lease. Only that owner releases it;
 
 An accepted/uncertain service-only Music launch is observed under its original deadline rather than immediately treated as failed. Keep the fresh HOME/token check, no replay and the existing expiry/cancellation cleanup. Radio behaviour is unchanged. Added a production transaction harness case for uncertain receipt with Music already ready at HOME; after-deadline readiness classification remains separate.
 
+## Durable legitimate Maps screen hold (WP2)
+
+Retain the exact held task when the guarded helper observes a legitimate Maps non-map Activity. Duplicate peer snapshots and repeated HOME layout/visibility callbacks no longer trigger task reconciliation. A real HOME return, changed map lifecycle/task observation, explicit request or configuration change rechecks the task. The controller harness measures total status/resume/verify calls over 40 identical events rather than merely counting launches. Physical qualification remains NOT_RUN.
+
 ## Not yet complete
 
-Further lifecycle rearming and explicit-action audit, separate consent freshness/provider state, durable own-screen hold, current renderer-generation qualification, after-deadline media completion classification, command acknowledgement, diagnostics and final paired artefacts remain open. Cold bind cause, native black-map cause and transient input interception remain evidence-gated. Do not treat this first slice as a stable candidate. No claim of audible or physical acceptance.
+Further lifecycle rearming and explicit-action audit, separate consent freshness/provider state, current renderer-generation qualification, after-deadline media completion classification, command acknowledgement, diagnostics and final paired artefacts remain open. Cold bind cause, native black-map cause and transient input interception remain evidence-gated. Do not treat this first slice as a stable candidate. No claim of audible or physical acceptance.

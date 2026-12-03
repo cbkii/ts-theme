@@ -353,7 +353,10 @@ public static void main(String[] args)throws Exception{
  RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();check(p.configured==1,"baseline compact map");
  RawFreeformTaskBackend.statusTop="app.organicmaps.incar/app.organicmaps.settings.SettingsActivity";RawFreeformTaskBackend.resumeUserActivity=true;
  CompactStartupClient.next=new CompactStartupClient.Snapshot(true,true,false,42);CompactStartupClient.deliver();
- for(int i=0;i<40;i++){android.os.SystemClock.now+=5000;android.view.View.drain();c.onHomeVisible();}
+ android.view.View.drain();
+ int heldOps=RawFreeformTaskBackend.statuses+RawFreeformTaskBackend.resumes+RawFreeformTaskBackend.verifies;
+ for(int i=0;i<40;i++){android.os.SystemClock.now+=5000;CompactStartupClient.deliver();android.view.View.drain();c.onHomeVisible();}
+ check(heldOps==RawFreeformTaskBackend.statuses+RawFreeformTaskBackend.resumes+RawFreeformTaskBackend.verifies,"unchanged legitimate screen churned task operations");
  check(!p.error.contains("Navigation unavailable")&&!p.error.contains("BOOTSTRAP_PENDING"),"Maps settings latched navigation failure: "+p.error);
  check(RawFreeformTaskBackend.presents==1,"Maps settings caused a relaunch/repair");
  RawFreeformTaskBackend.statusTop=null;RawFreeformTaskBackend.resumeUserActivity=false;
