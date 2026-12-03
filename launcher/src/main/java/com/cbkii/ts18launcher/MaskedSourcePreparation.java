@@ -114,7 +114,17 @@ final class MaskedSourcePreparation {
                     // An uncertain accepted launch is never replayed through another method.
                     dispatched = launch.success || "STARTUP_SOURCE_UNCERTAIN".equals(launch.code)
                             || "PHASE_TIMEOUT".equals(launch.code);
-                    if (!launch.success || cancelRequested) { cleanupAfterLaunch(); return; }
+                    // A service-only Music entry may already have finished at HOME even
+                    // when the shell's admission receipt timed out. Observe that one
+                    // accepted/uncertain operation under its ORIGINAL deadline. Never
+                    // repeat the launch or extend the driver's command budget.
+                    boolean observeUncertainMusic = key == MediaSourceKey.MUSIC && dispatched
+                            && SystemClock.elapsedRealtime() < deadline;
+                    if (cancelRequested || (!launch.success && !observeUncertainMusic)) {
+                        cleanupAfterLaunch(); return;
+                    }
+                    if (!launch.success)
+                        MediaEventTrace.record("startup-loader", "observe-uncertain", launch.code);
                     Ts18LauncherApplication.mediaFacade(home).afterActivityPreparation(key, pkg);
                     observeSource();
                 });
