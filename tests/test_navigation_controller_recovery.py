@@ -90,7 +90,7 @@ static boolean hasLauncherActivity(android.app.Activity a,String p){return true;
 static boolean open(android.app.Activity a,String p,android.location.Location l){launches++;return true;}}
 class RawFreeformTaskBackend implements NavigationSurfaceBackend {
 static boolean pendingThenReady;static String coldPolicy="";public void setColdLaunchPolicy(String p){coldPolicy=p;}
-static int presents,resumes,verifies,fullscreens,statuses,departures,suspends,homeReturns,returnedTask;static long deadline;static boolean delayed,holdFullscreen,peerResume,peerVerify;static Callback held;static String fullscreenCode="ROOT_UNAVAILABLE";static long workMs;static String first="TASK_OBSERVATION_UNCERTAIN";static boolean resumeMiss,alwaysMiss,bootstrapMode,statusAbsentOnce,resumeUserActivity,verifyHidden;static String statusTop;
+static int presents,resumes,verifies,fullscreens,statuses,departures,suspends,homeReturns,returnedTask;static long deadline;static boolean delayed,holdFullscreen,peerResume,peerVerify,holdStatus;static Callback held,heldStatus;static String fullscreenCode="ROOT_UNAVAILABLE";static long workMs;static String first="TASK_OBSERVATION_UNCERTAIN";static boolean resumeMiss,alwaysMiss,bootstrapMode,statusAbsentOnce,resumeUserActivity,verifyHidden;static String statusTop;
 RawFreeformTaskBackend(android.app.Activity a){}public void setDeadline(long d){deadline=d;}public String label(){return "fake";}
 static NavigationHelperResult good(){return NavigationHelperResult.parse("OK code=RESUMED_NATIVE user=0 task=42 stack=4 package=app.organicmaps.incar component=app.organicmaps.incar/app.organicmaps.MwmActivity display=0 windowingMode=5 bounds=0,100,1100,700 visible=1 drawn=1");}
 public void present(String p,String c,NavigationWindowBounds b,int t,int id,Callback cb){presents++;if(delayed){held=cb;return;}android.os.SystemClock.now=Math.min(deadline,android.os.SystemClock.now+workMs);
@@ -102,12 +102,12 @@ if(alwaysMiss||presents==1){
 public void verify(String p,NavigationWindowBounds b,int t,Callback cb){verifies++;if(verifyHidden){cb.onResult(NavigationHelperResult.parse(good().raw.replace("visible=1 drawn=1","visible=0 drawn=unknown")));return;}cb.onResult(bootstrapMode?NavigationHelperResult.withCode(good(),"WINDOWING_MODE_MISMATCH",""):peerVerify?NavigationHelperResult.parse(good().raw.replace("visible=1 drawn=1","visible=unknown drawn=unknown method=N2 phase=task-observation")):good());}
 public void resume(String p,NavigationWindowBounds b,int t,String h,int ht,Callback cb){resumes++;if(resumeUserActivity){cb.onResult(NavigationHelperResult.failure("USER_ACTIVITY",""));return;}
 if(resumeMiss){resumeMiss=false;cb.onResult(NavigationHelperResult.failure("FOREGROUND_CHANGED",""));}else cb.onResult(peerResume?NavigationHelperResult.parse(good().raw.replace("visible=1 drawn=1","visible=unknown drawn=unknown phase=peer-surface")):good());}
-public void status(String p,int t,Callback cb){statuses++;if(presents==0){cb.onResult(NavigationHelperResult.failure("TASK_NOT_FOUND",""));return;}if(statusAbsentOnce){statusAbsentOnce=false;cb.onResult(NavigationHelperResult.failure("TASK_NOT_FOUND",""));return;}android.os.SystemClock.now=Math.min(deadline,android.os.SystemClock.now+workMs);if(statusTop!=null&&!alwaysMiss&&!bootstrapMode){cb.onResult(NavigationHelperResult.parse(good().raw.replace("app.organicmaps.incar/app.organicmaps.MwmActivity",statusTop)));return;}cb.onResult(alwaysMiss?NavigationHelperResult.failure(first,""):bootstrapMode?NavigationHelperResult.parse(good().raw.replace("windowingMode=5","windowingMode=1").replace("bounds=0,100,1100,700","bounds=0,0,0,0")):good());}
+public void status(String p,int t,Callback cb){statuses++;if(holdStatus){heldStatus=cb;return;}if(presents==0){cb.onResult(NavigationHelperResult.failure("TASK_NOT_FOUND",""));return;}if(statusAbsentOnce){statusAbsentOnce=false;cb.onResult(NavigationHelperResult.failure("TASK_NOT_FOUND",""));return;}android.os.SystemClock.now=Math.min(deadline,android.os.SystemClock.now+workMs);if(statusTop!=null&&!alwaysMiss&&!bootstrapMode){cb.onResult(NavigationHelperResult.parse(good().raw.replace("app.organicmaps.incar/app.organicmaps.MwmActivity",statusTop)));return;}cb.onResult(alwaysMiss?NavigationHelperResult.failure(first,""):bootstrapMode?NavigationHelperResult.parse(good().raw.replace("windowingMode=5","windowingMode=1").replace("bounds=0,100,1100,700","bounds=0,0,0,0")):good());}
 public void fullscreen(String p,String c,int t,Callback cb){fullscreens++;if(pendingThenReady){if(fullscreens==1){cb.onResult(NavigationHelperResult.failure("LAUNCH_PENDING",""));return;}if(!"manual".equals(coldPolicy)){cb.onResult(NavigationHelperResult.failure("AUTOSTART_DISABLED_OR_UNAVAILABLE",""));return;}fullscreenCode="SUCCESS";}if(holdFullscreen){held=cb;return;}cb.onResult(("SUCCESS".equals(fullscreenCode)||"BAD_BOUNDS".equals(fullscreenCode))?NavigationHelperResult.parse(good().raw.replace("windowingMode=5","windowingMode=1").replace("bounds=0,100,1100,700","BAD_BOUNDS".equals(fullscreenCode)?"bounds=0,100,1100,700":"bounds=0,0,1280,720 geometry=fullscreen")):NavigationHelperResult.failure(fullscreenCode,""));}
 public void returnHome(String p,int task,String h,int ht,Callback cb){homeReturns++;returnedTask=task;cb.onResult(NavigationHelperResult.failure("RETURN_HOME_REFUSED","platform boundary"));}
 public void backgroundFullscreen(String p,int t,String h,int ht,boolean e,Callback cb){departures++;cb.onResult(good());}
 public void suspend(String p,int t,String h,int ht,Callback cb){suspends++;cb.onResult(good());}public void destroy(){}
-static void reset(){pendingThenReady=false;CompactStartupClient.next=CompactStartupClient.Snapshot.known();coldPolicy="";presents=resumes=verifies=fullscreens=statuses=departures=suspends=homeReturns=returnedTask=0;delayed=holdFullscreen=peerResume=peerVerify=false;held=null;TestingProfiles.nav="N1";fullscreenCode="ROOT_UNAVAILABLE";android.app.Activity.focused=true;alwaysMiss=resumeMiss=bootstrapMode=statusAbsentOnce=resumeUserActivity=verifyHidden=false;statusTop=null;first="TASK_OBSERVATION_UNCERTAIN";
+static void reset(){pendingThenReady=false;CompactStartupClient.next=CompactStartupClient.Snapshot.known();coldPolicy="";presents=resumes=verifies=fullscreens=statuses=departures=suspends=homeReturns=returnedTask=0;delayed=holdFullscreen=peerResume=peerVerify=holdStatus=false;held=heldStatus=null;TestingProfiles.nav="N1";fullscreenCode="ROOT_UNAVAILABLE";android.app.Activity.focused=true;alwaysMiss=resumeMiss=bootstrapMode=statusAbsentOnce=resumeUserActivity=verifyHidden=false;statusTop=null;first="TASK_OBSERVATION_UNCERTAIN";
 NavigationProvider.launches=0;workMs=0;android.os.SystemClock.now=1000;android.view.View.jobs.clear();}}
 ''')
             (package / 'Harness.java').write_text(r'''package com.cbkii.ts18launcher;
@@ -322,6 +322,12 @@ public static void main(String[] args)throws Exception{
  if(!peerFirst){CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();}
  android.view.View.drain();check(RawFreeformTaskBackend.presents==1&&c.startupNavigationReady(),"first HOME needed re-entry after loader expiry / media release");c.destroy();
  }
+ // Affirmative consent can arrive while initial read-only discovery is in flight.
+ RawFreeformTaskBackend.reset();CompactStartupClient.next=CompactStartupClient.Snapshot.unknown();RawFreeformTaskBackend.holdStatus=true;p=new NativeNavigationPanel();c=start(p);
+ check(RawFreeformTaskBackend.statuses==1&&RawFreeformTaskBackend.presents==0,"initial discovery not held");
+ CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();
+ RawFreeformTaskBackend.holdStatus=false;RawFreeformTaskBackend.heldStatus.onResult(NavigationHelperResult.failure("TASK_NOT_FOUND",""));
+ android.view.View.drain();check(RawFreeformTaskBackend.presents==1&&c.startupNavigationReady(),"consent arriving during discovery stranded acquisition");c.destroy();
  // Actual media lease must survive a pause/resume without onHomeVisible, reject stale
  // releases, and resume a consent-authorised acquisition with no existing task.
  RawFreeformTaskBackend.reset();CompactStartupClient.next=CompactStartupClient.Snapshot.unknown();p=new NativeNavigationPanel();c=start(p);
@@ -338,6 +344,11 @@ public static void main(String[] args)throws Exception{
  c.cancelAutomaticColdStart();c.onHomeVisible();CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();
  c.releaseStartupPresentationLease(owner,true);android.view.View.drain();
  check(RawFreeformTaskBackend.presents==0,"internal HOME edge erased operator yield");c.destroy();
+ // An explicit media tap yields cold acquisition but must restore a parked, already healthy map.
+ RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
+ c.cancelAutomaticColdStart();owner=new Object();check(c.acquireStartupPresentationLease(owner),"warm lease not acquired");
+ int oldResumes=RawFreeformTaskBackend.resumes;c.releaseStartupPresentationLease(owner,true);android.view.View.drain();
+ check(RawFreeformTaskBackend.presents==1&&RawFreeformTaskBackend.resumes>oldResumes&&c.startupNavigationReady(),"cold yield prevented warm-map restoration");c.destroy();
  // Review F6: Maps' own Settings on top of a healthy task is held, never repaired or latched.
  RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();check(p.configured==1,"baseline compact map");
  RawFreeformTaskBackend.statusTop="app.organicmaps.incar/app.organicmaps.settings.SettingsActivity";RawFreeformTaskBackend.resumeUserActivity=true;

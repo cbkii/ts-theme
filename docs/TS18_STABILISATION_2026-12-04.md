@@ -6,13 +6,13 @@ Baseline: PR #58 `21592804be63aaa7b24927db20f8e3ad33fd5cfb`, descendant of physi
 
 - API29 Activity.performUserLeaving invokes onUserInteraction even without physical input. Six captured boots show the preparation START preceding home.first_input by 39–98 ms. Five completed boots do not establish untouched automatic Maps startup. Replace the generic callback with non-consuming touch/key/generic-motion dispatch observations and explicit drawer/settings/picker/cancel actions.
 - Internal preparation entries use NEW_TASK | NO_USER_ACTION; automatic Maps cold launch uses the same combination, while manual launch retains NEW_TASK. This is supplementary to fixing the launcher callback interpretation.
-- Preserve a genuine yield during a staging-owned HOME pause/resume; avoid repeatedly invalidating the same yielded epoch. Retain the existing single staging owner, focus/readback checks, bounded mask and per-boot journal.
+- Preserve a genuine yield during a staging-owned HOME pause/resume. Retain the existing single staging owner, focus/readback checks, bounded mask and per-boot journal.
 - Drain pending navigation reconciliation after initial discovery even if no task exists. No additional launch retry.
 - Tests include source-contract guards. Actual API29 callback and physical TS18 verification remain required.
 
 ## Owner-specific presentation lease
 
-The staging transaction owns a unique object lease. Only that owner releases it; release invalidates a prior managed presentation before reconciling an authorised goal even without a task. Internal onStart during the lease cannot reset a genuine operator yield. Host controller harness covers wrong-owner release, absent-task continuation and real yield preservation. API29 and device testing remain outstanding.
+The staging transaction owns a unique object lease. Only that owner releases it; release invalidates a prior managed presentation before reconciling an authorised goal even without a task. Internal onStart during the lease cannot reset a genuine operator yield. Host controller harness covers wrong-owner release, absent-task continuation, real yield preservation and guarded restoration of a parked warm map. The discovery harness also delivers affirmative consent while the initial absence observation is in flight. API29 and device testing remain outstanding.
 
 ## Uncertain preparation receipt
 

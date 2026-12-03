@@ -179,8 +179,13 @@ final class NavigationWindowController {
         }
         startupPresentationLease = null;
         MediaEventTrace.record("navigation", "presentation-lease-released");
-        // No managed task is also a valid pending goal. A real operator yield still wins.
-        if (state != State.DESTROYED && uiState.canPresentNavigation() && !automaticColdYielded)
+        // A genuine input yield prevents a NEW cold launch, not guarded restoration
+        // of a previously healthy managed map parked for an explicit media command.
+        // reconcile still honours the current desired presentation and foreground checks.
+        boolean restoreManaged = changedTaskPresentation && hasManagedNativeTask()
+                && desiredPresentation == Presentation.COMPACT_HOME;
+        if (state != State.DESTROYED && uiState.canPresentNavigation()
+                && (!automaticColdYielded || restoreManaged))
             reconcile(false);
     }
 
