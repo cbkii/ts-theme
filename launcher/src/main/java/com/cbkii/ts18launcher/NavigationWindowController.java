@@ -91,10 +91,17 @@ final class NavigationWindowController {
     private NavigationHelperResult pendingPeerResult;
     private NavigationWindowBounds pendingPeerBounds;
     private long pendingPeerEpoch;
+    private CompactStartupClient.Snapshot beforePeerMutation;
+    private NavigationWindowBounds peerMutationTarget;
+    private long peerMutationEpoch;
+    private long peerSampleNotBefore = -1L;
+    private boolean peerMutationResized;
+    private boolean lastTaskFullscreen;
 
     private void desire(Presentation presentation) {
         desiredPresentation = presentation;
         pendingPeerResult = null;
+        clearPeerMutation();
         presentationEpoch = NEXT_PRESENTATION.incrementAndGet();
         if (backend != null) backend.setPresentationEpoch(presentationEpoch);
     }
@@ -207,7 +214,7 @@ final class NavigationWindowController {
     boolean startupNavigationReady() {
         return state == State.WINDOWED && !needsValidation && !needsPresentation
                 && (!NavigationProvider.ORGANIC_MAPS_INCAR.equals(activePackage)
-                    || compactSnapshot.providerAvailable && compactSnapshot.rendererReady && compactSnapshot.task == activeTaskId);
+                    || peerSurfaceMatches(activeTaskId, appliedBounds));
     }
 
     private void reportStartupReadiness(String boundary) {
@@ -253,8 +260,14 @@ final class NavigationWindowController {
     NavigationWindowController(Activity activity, NativeNavigationPanel panel) {
         this.activity = activity; this.panel = panel;
         compactStartup = new CompactStartupClient(activity, snapshot -> {
-            boolean lostRenderer = compactSnapshot.rendererReady && (!snapshot.compatible
-                    || !snapshot.rendererReady || snapshot.task != activeTaskId);
+            boolean changedHost = compactSnapshot.providerAvailable && snapshot.providerAvailable
+                    && compactSnapshot.pid > 0 && snapshot.pid > 0
+                    && (compactSnapshot.pid != snapshot.pid
+                        || compactSnapshot.activityInstance != snapshot.activityInstance);
+            boolean lostRenderer = compactSnapshot.rendererReady && (!snapshot.providerAvailable
+                    || !snapshot.rendererReady || snapshot.task != activeTaskId || changedHost
+                    || (appliedBounds != null && !snapshot.surfaceMatches(
+                        appliedBounds.right - appliedBounds.left, appliedBounds.bottom - appliedBounds.top)));
             boolean changed = compactSnapshot.consentKnown != snapshot.consentKnown
                     || compactSnapshot.providerAvailable != snapshot.providerAvailable
                     || compactSnapshot.enabled != snapshot.enabled
@@ -262,7 +275,7 @@ final class NavigationWindowController {
                     || compactSnapshot.acquisitionEnded != snapshot.acquisitionEnded;
             if (heldUserActivityTask > 0 && snapshot.compatible
                     && ((snapshot.task > 0 && snapshot.task != heldUserActivityTask)
-                        || (snapshot.rendererReady && !compactSnapshot.rendererReady)))
+                        || (snapshot.rendererReady && (!compactSnapshot.rendererReady || changedHost))))
                 heldUserActivityTask = -1;
             compactSnapshot = snapshot;
             compactResolved = snapshot.consentKnown;
@@ -622,7 +635,7 @@ final class NavigationWindowController {
 
     private void adoptAuthority(String mode, String packageName) {
         boolean packageChanged = !packageName.equals(configuredPackage);
-        heldUserActivityTask = -1;
+        heldUserActivityTask = -1; clearPeerMutation(); lastTaskFullscreen = false;
         configuredMode = mode; configuredPackage = packageName; authorityGeneration++; recovery.reset(); observationOnly = false; repairedObservation = ""; cancelRecovery(); clearFailureLatch(); needsValidation = true; needsPresentation = true; appliedBounds = null;
         if (packageChanged) { activePackage = packageName; activeTaskId = -1; }
         if (!HomeNavigationSurfacePolicy.NATIVE_WINDOW.equals(mode) && activeTaskId <= 0) { backendMode = ""; destroyBackendInstance(); }
@@ -659,6 +672,7 @@ final class NavigationWindowController {
         // not a licence for non-bootstrap work: those paths stay HOME-presentable-gated.
         if (!uiState.canPresentNavigation() && !normalBootstrapInFlight) { needsPresentation = true; drainPendingWork(); return; }
         int operation = beginOperation(); if (operation == 0) return;
+        beginPeerMutation(pkg, target, taskId);
         state = State.PRESENTING;
         backend.resume(pkg, target, taskId, activity.getPackageName(), activity.getTaskId(), result -> {
             if (!finishOperation(operation, result, pkg)) return;
@@ -666,6 +680,7 @@ final class NavigationWindowController {
             retainObservedTask(result, pkg);
             if ("RESUMED_NATIVE".equals(result.code)
                     && acceptWindowedResult(result, pkg, target, taskId)) {
+                notePeerMutationVerified();
                 completeCompactPresentation(result, pkg, target);
                 drainPendingWork(); return;
             }
@@ -687,6 +702,7 @@ final class NavigationWindowController {
         if (!uiState.canPresentNavigation() && !normalBootstrapInFlight) { needsValidation = true; drainPendingWork(); return; }
         boolean acquisition = taskHint <= 0;
         int operation = beginOperation(); if (operation == 0) return;
+        beginPeerMutation(pkg, target, taskHint);
         if (acquisition && "N2".equals(TestingProfiles.navigation(activity))) normalBootstrapInFlight = true;
         state = acquisition ? State.ACQUIRING : State.PRESENTING;
         panel.showStarting(label(pkg), acquisition ? "Acquiring one configured task · transaction " + operation : "Repairing task " + taskHint + " · transaction " + operation);
@@ -704,6 +720,7 @@ final class NavigationWindowController {
                 scheduleRecovery(pkg, result.code); drainPendingWork(); return;
             }
             if (acceptWindowedResult(result, pkg, target, taskHint)) {
+                notePeerMutationVerified();
                 completeCompactPresentation(result, pkg, target);
             }
             else if (taskHint > 0 && "TASK_NOT_FOUND".equals(result.code)) { activeTaskId = -1; scheduleRecovery(pkg, "TASK_NOT_FOUND"); }
@@ -743,13 +760,38 @@ final class NavigationWindowController {
         if (uiState.canPresentNavigation()) reconcile(false);
     }
 
-    private void beginReacquisitionGeneration() { heldUserActivityTask = -1; authorityGeneration++; recovery.reset(); observationOnly = false; repairedObservation = ""; cancelRecovery(); clearFailureLatch(); needsValidation = true; needsPresentation = true; }
+    private void beginReacquisitionGeneration() { heldUserActivityTask = -1; clearPeerMutation(); authorityGeneration++; recovery.reset(); observationOnly = false; repairedObservation = ""; cancelRecovery(); clearFailureLatch(); needsValidation = true; needsPresentation = true; }
+
+    private void clearPeerMutation() {
+        beforePeerMutation = null; peerMutationTarget = null; peerSampleNotBefore = -1L;
+        peerMutationResized = false;
+    }
+
+    private void beginPeerMutation(String pkg, NavigationWindowBounds target, int task) {
+        if (!NavigationProvider.ORGANIC_MAPS_INCAR.equals(pkg)) { clearPeerMutation(); return; }
+        // Preserve the first pre-mutation generation through bounded recovery of
+        // the same goal; a failed observation is not permission to lower its fence.
+        if (peerMutationTarget == null || !peerMutationTarget.equals(target) || peerMutationEpoch != presentationEpoch) {
+            beforePeerMutation = compactSnapshot;
+            peerMutationTarget = target;
+            peerMutationEpoch = presentationEpoch;
+            peerMutationResized = task > 0 && (lastTaskFullscreen
+                    || (appliedBounds != null && (appliedBounds.right - appliedBounds.left != target.right - target.left
+                        || appliedBounds.bottom - appliedBounds.top != target.bottom - target.top)));
+        }
+        peerSampleNotBefore = SystemClock.elapsedRealtime();
+    }
+
+    private void notePeerMutationVerified() {
+        if (peerMutationTarget != null) peerSampleNotBefore = SystemClock.elapsedRealtime();
+    }
 
     private boolean peerSurfaceMatches(int task, NavigationWindowBounds target) {
         return target != null && compactSnapshot.providerAvailable && compactSnapshot.task == task
                 // Outer task bounds are helper-verified. Maps independently verifies its content
                 // geometry; caption bars/insets need not equal the map-container dimensions.
-                && compactSnapshot.surfaceMatches(target.right - target.left, target.bottom - target.top);
+                && compactSnapshot.surfaceMatches(target.right - target.left, target.bottom - target.top)
+                && compactSnapshot.freshFor(beforePeerMutation, peerSampleNotBefore, peerMutationResized);
     }
 
     private void completeCompactPresentation(NavigationHelperResult result, String pkg,
@@ -1027,8 +1069,8 @@ final class NavigationWindowController {
     private boolean acceptWindowedResult(NavigationHelperResult result, String pkg, NavigationWindowBounds target, int expectedTask) { return acceptIdentity(result, pkg, expectedTask) && result.displayId == 0 && result.windowingMode == 5 && target.toString().equals(result.bounds); }
     private static boolean acceptIdentity(NavigationHelperResult result, String pkg, int expectedTask) { if (!result.success || result.userId != AndroidUserId.current() || result.taskId <= 0 || !pkg.equals(result.packageName)) return false; if (expectedTask > 0 && result.taskId != expectedTask) return false; return componentMatches(result.component, pkg); }
     private static boolean componentMatches(String component, String pkg) { return component != null && !component.isEmpty() && !"unknown".equals(component) && component.startsWith(pkg + "/"); }
-    private void retainObservedTask(NavigationHelperResult result, String pkg) { if (result != null) Log.i(TAG, "observation attempt=" + nextTransactionId + " code=" + result.code + " phase=" + result.phase + " task=" + result.taskId + " mode=" + result.windowingMode + " visible=" + result.windowVisible + " drawn=" + result.windowDrawn); if (result == null || (!result.success && !NavigationRecoveryPolicy.recoverable(result.code))) return; if (result.userId == AndroidUserId.current() && result.taskId > 0 && pkg.equals(result.packageName) && componentMatches(result.component, pkg)) { activePackage = pkg; activeTaskId = result.taskId; } }
-    private void markWindowed(NavigationHelperResult result, String pkg, NavigationWindowBounds target) { heldUserActivityTask = -1; clearExplicitAdmission(); normalBootstrapInFlight = false; if (!target.equals(bounds)) { needsValidation = true; needsPresentation = true; pendingReconcile = true; return; } activePackage = pkg; activeTaskId = result.taskId; backendMode = HomeNavigationSurfacePolicy.NATIVE_WINDOW; state = State.WINDOWED; lastHelperCode = ""; observationOnly = false; repairedObservation = ""; cancelRecovery(); recovery.reset(); appliedBounds = target; needsValidation = false; needsPresentation = false; clearFailureLatch(); reportStartupReadiness("renderer-evidence-pending"); compactStartup.refresh(); if (uiState.canPresentNavigation()) { showWindowedStatus(pkg, result.taskId, target); finishPresentationCallback(true); } Log.i(TAG, "windowed package=" + pkg + " task=" + result.taskId + " stack=" + result.stackId + " mode=" + result.windowingMode + " bounds=" + result.bounds + " launched=" + result.launched + " transaction=" + result.transactionId); }
+    private void retainObservedTask(NavigationHelperResult result, String pkg) { if (result != null) Log.i(TAG, "observation attempt=" + nextTransactionId + " code=" + result.code + " phase=" + result.phase + " task=" + result.taskId + " mode=" + result.windowingMode + " visible=" + result.windowVisible + " drawn=" + result.windowDrawn); if (result == null || (!result.success && !NavigationRecoveryPolicy.recoverable(result.code))) return; if (result.userId == AndroidUserId.current() && result.taskId > 0 && pkg.equals(result.packageName) && componentMatches(result.component, pkg)) { activePackage = pkg; activeTaskId = result.taskId; if (result.success && result.displayId == 0 && result.windowingMode > 0) lastTaskFullscreen = result.windowingMode == 1; } }
+    private void markWindowed(NavigationHelperResult result, String pkg, NavigationWindowBounds target) { heldUserActivityTask = -1; clearPeerMutation(); lastTaskFullscreen = false; clearExplicitAdmission(); normalBootstrapInFlight = false; if (!target.equals(bounds)) { needsValidation = true; needsPresentation = true; pendingReconcile = true; return; } activePackage = pkg; activeTaskId = result.taskId; backendMode = HomeNavigationSurfacePolicy.NATIVE_WINDOW; state = State.WINDOWED; lastHelperCode = ""; observationOnly = false; repairedObservation = ""; cancelRecovery(); recovery.reset(); appliedBounds = target; needsValidation = false; needsPresentation = false; clearFailureLatch(); reportStartupReadiness("renderer-evidence-pending"); compactStartup.refresh(); if (uiState.canPresentNavigation()) { showWindowedStatus(pkg, result.taskId, target); finishPresentationCallback(true); } Log.i(TAG, "windowed package=" + pkg + " task=" + result.taskId + " stack=" + result.stackId + " mode=" + result.windowingMode + " bounds=" + result.bounds + " launched=" + result.launched + " transaction=" + result.transactionId); }
     private static void logCapabilityEvidence(NavigationHelperResult result) { if (!result.success) Log.w(TAG, "helper failure: " + result.raw); if (result.helpExit < 0 && result.launchExit < 0) return; Log.i(TAG, "native launch evidence code=" + result.code + " helpExit=" + result.helpExit + " helpWindowingMode=" + result.helpWindowingMode + " helpDisplay=" + result.helpDisplay + " launchExit=" + result.launchExit); }
     private void showWindowedStatus(String pkg, int taskId, NavigationWindowBounds target) { // Physical visibility and touch are not inferred from Android task identity/bounds alone; exact-device qualification remains required.
         panel.showConfigured("", () -> openFullscreen(null)); }

@@ -69,9 +69,9 @@ void showFailure(String d,Runnable r,Runnable f){error=d;retry=r;fullscreen=f;} 
 void showFullscreenOnly(String d,Runnable r){} }
 class CompactStartupClient {static void suppressForBoot(android.app.Activity a){} static boolean automaticAllowed(android.app.Activity a){return true;}
 static CompactStartupClient latest;static Snapshot next=Snapshot.known();
-static final class Snapshot {final boolean compatible,enabled,rendererReady,consentKnown,providerAvailable;boolean acquisitionEnded;final int task;
+static final class Snapshot {final boolean compatible,enabled,rendererReady,consentKnown,providerAvailable;boolean acquisitionEnded;final int task;final int pid=1,activityInstance=1;static boolean fresh=true;
 Snapshot(boolean c,boolean e,boolean r,int t){compatible=c;consentKnown=c;providerAvailable=c;enabled=e;rendererReady=r;task=t;acquisitionEnded=false;}
-boolean surfaceMatches(int w,int h){return rendererReady;} static Snapshot unknown(){return new Snapshot(false,false,false,-1);}static Snapshot known(){return new Snapshot(true,true,true,42);}}
+boolean surfaceMatches(int w,int h){return rendererReady;} boolean freshFor(Snapshot prior,long at,boolean resized){return at<0||fresh;} static Snapshot unknown(){return new Snapshot(false,false,false,-1);}static Snapshot known(){return new Snapshot(true,true,true,42);}}
 private final java.util.function.Consumer<Snapshot> callback;
 CompactStartupClient(android.app.Activity a,java.util.function.Consumer<Snapshot> c){callback=c;latest=this;}
 java.util.function.IntConsumer homeReturn;static void back(int task){latest.homeReturn.accept(task);}
@@ -107,7 +107,7 @@ public void fullscreen(String p,String c,int t,Callback cb){fullscreens++;if(pen
 public void returnHome(String p,int task,String h,int ht,Callback cb){homeReturns++;returnedTask=task;cb.onResult(NavigationHelperResult.failure("RETURN_HOME_REFUSED","platform boundary"));}
 public void backgroundFullscreen(String p,int t,String h,int ht,boolean e,Callback cb){departures++;cb.onResult(good());}
 public void suspend(String p,int t,String h,int ht,Callback cb){suspends++;cb.onResult(good());}public void destroy(){}
-static void reset(){pendingThenReady=false;CompactStartupClient.next=CompactStartupClient.Snapshot.known();coldPolicy="";presents=resumes=verifies=fullscreens=statuses=departures=suspends=homeReturns=returnedTask=0;delayed=holdFullscreen=peerResume=peerVerify=holdStatus=false;held=heldStatus=null;TestingProfiles.nav="N1";fullscreenCode="ROOT_UNAVAILABLE";android.app.Activity.focused=true;alwaysMiss=resumeMiss=bootstrapMode=statusAbsentOnce=resumeUserActivity=verifyHidden=false;statusTop=null;first="TASK_OBSERVATION_UNCERTAIN";
+static void reset(){pendingThenReady=false;CompactStartupClient.Snapshot.fresh=true;CompactStartupClient.next=CompactStartupClient.Snapshot.known();coldPolicy="";presents=resumes=verifies=fullscreens=statuses=departures=suspends=homeReturns=returnedTask=0;delayed=holdFullscreen=peerResume=peerVerify=holdStatus=false;held=heldStatus=null;TestingProfiles.nav="N1";fullscreenCode="ROOT_UNAVAILABLE";android.app.Activity.focused=true;alwaysMiss=resumeMiss=bootstrapMode=statusAbsentOnce=resumeUserActivity=verifyHidden=false;statusTop=null;first="TASK_OBSERVATION_UNCERTAIN";
 NavigationProvider.launches=0;workMs=0;android.os.SystemClock.now=1000;android.view.View.jobs.clear();}}
 ''')
             (package / 'Harness.java').write_text(r'''package com.cbkii.ts18launcher;
@@ -362,6 +362,11 @@ public static void main(String[] args)throws Exception{
  RawFreeformTaskBackend.statusTop=null;RawFreeformTaskBackend.resumeUserActivity=false;
  CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();android.view.View.drain();
  check(p.configured>=2&&RawFreeformTaskBackend.presents==1,"returning to the map did not restore it");c.destroy();
+ // Verified task geometry alone must not consume an old peer frame receipt.
+ RawFreeformTaskBackend.reset();CompactStartupClient.Snapshot.fresh=false;RawFreeformTaskBackend.first="HIDDEN";p=new NativeNavigationPanel();c=start(p);
+ check(!c.startupNavigationReady(),"pre-mutation peer sample qualified new geometry");
+ CompactStartupClient.Snapshot.fresh=true;CompactStartupClient.deliver();android.view.View.drain();
+ check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==1,"fresh peer sample did not complete presentation");c.destroy();
  // Review F7: verified geometry with a stack the platform reports not visible is re-presented.
  RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
  int resumesBefore=RawFreeformTaskBackend.resumes;RawFreeformTaskBackend.verifyHidden=true;

@@ -34,7 +34,7 @@ public static void until(long time){for(int n=0;;n++){Job next;synchronized(jobs
             'android/media/AudioManager.java': 'package android.media;public class AudioManager{public static int MODE_NORMAL=0;public int getMode(){return 0;}}',
             'android/provider/Settings.java': 'package android.provider;public class Settings{public static class Global{public static String BOOT_COUNT="boot";public static int getInt(Object r,String k,int d){return 7;}}}',
             'android/net/Uri.java': 'package android.net;public class Uri{public static Uri parse(String s){return new Uri();}public Uri buildUpon(){return this;}public Uri appendQueryParameter(String k,String v){return this;}public Uri build(){return this;}}',
-            'android/database/Cursor.java': 'package android.database;public interface Cursor extends AutoCloseable{boolean moveToFirst();int getInt(int c);String getString(int c);int getColumnIndexOrThrow(String k);void close();}',
+            'android/database/Cursor.java': 'package android.database;public interface Cursor extends AutoCloseable{boolean moveToFirst();int getInt(int c);long getLong(int c);String getString(int c);int getColumnIndex(String k);int getColumnIndexOrThrow(String k);void close();}',
             'android/content/pm/ApplicationInfo.java': 'package android.content.pm;public class ApplicationInfo{public int uid=24000;}',
             'android/content/pm/PackageManager.java': 'package android.content.pm;public class PackageManager{public static class NameNotFoundException extends Exception{}public ApplicationInfo getApplicationInfo(String p,int f)throws NameNotFoundException{return new ApplicationInfo();}}',
             'android/content/SharedPreferences.java': 'package android.content;public class SharedPreferences{public int getInt(String k,int d){return d;}public SharedPreferences edit(){return this;}public SharedPreferences putInt(String k,int v){return this;}public void apply(){}}',
@@ -59,6 +59,15 @@ public static void main(String[] args)throws Exception{
 var sized=new CompactStartupClient.Snapshot(true,true,true,42,600,300);
 check(sized.surfaceMatches(640,360));check(!sized.surfaceMatches(500,360));
 check(!new CompactStartupClient.Snapshot(true,true,true,42,0,0).surfaceMatches(640,360));
+var prior=new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,81,100,true,true,4);
+var stale=new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,81,101,true,true,4);
+var newFrame=new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,81,120,true,true,5);
+var newHost=new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,82,120,true,true,1);
+check(!prior.freshFor(prior,101,false));
+check(!stale.freshFor(prior,101,true));check(stale.freshFor(prior,101,false));
+check(newFrame.freshFor(prior,101,true));check(newHost.freshFor(prior,101,true));
+check(!new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,81,120,true,false,5).surfaceMatches(640,360));
+check(!new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,81,120,false,false,-1).freshFor(prior,101,true));
 int[] callbacks={0};CompactStartupClient c=new CompactStartupClient(new Context(),s->{check(!s.compatible);callbacks[0]++;});
 ContentResolver.block=true;c.watch();waitFor(()->ContentResolver.observes.get()==1);
 Handler.until(2000);pumpUntil(()->callbacks[0]==1);Handler.until(2500);waitFor(()->ContentResolver.observes.get()==2);

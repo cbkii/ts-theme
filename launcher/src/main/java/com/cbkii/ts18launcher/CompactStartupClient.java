@@ -21,27 +21,58 @@ final class CompactStartupClient {
         final boolean consentKnown, providerAvailable;
         final int task;
         final int width, height;
+        final int pid, activityInstance;
+        final long sampledAt, presentationGeneration;
+        final boolean presentationRequired, presented;
         Snapshot(boolean compatible, boolean enabled, boolean ready, int task) {
             this(compatible, enabled, ready, task, -1, -1);
         }
         Snapshot(boolean compatible, boolean enabled, boolean ready, int task, int width, int height) {
-            this(compatible, enabled, ready, task, width, height, false, false);
+            this(compatible, enabled, ready, task, width, height, -1, -1, -1L, false, false, -1L);
+        }
+        Snapshot(boolean compatible, boolean enabled, boolean ready, int task, int width, int height,
+                int pid, int activityInstance, long sampledAt, boolean required, boolean presented, long generation) {
+            this(compatible, enabled, ready, task, width, height, false, false,
+                    pid, activityInstance, sampledAt, required, presented, generation);
         }
         private Snapshot(boolean compatible, boolean enabled, boolean ready, int task, int width, int height,
-                boolean ended, boolean consentOnly) {
+                boolean ended, boolean consentOnly, int pid, int activityInstance, long sampledAt,
+                boolean required, boolean presented, long generation) {
             this.compatible = compatible; this.enabled = enabled; rendererReady = ready; this.task = task;
             this.width = width; this.height = height; this.acquisitionEnded = ended; this.consentOnly = consentOnly;
             consentKnown = compatible;
             providerAvailable = compatible && !consentOnly;
+            this.pid = pid; this.activityInstance = activityInstance; this.sampledAt = sampledAt;
+            presentationRequired = required; this.presented = presented; presentationGeneration = generation;
         }
         boolean surfaceMatches(int width, int height) {
             // Maps reports its content area, excluding any task caption/insets. A stale
             // fullscreen surface must not qualify a newly compacted task.
-            return rendererReady && this.width > 0 && this.height > 0
-                    && this.width <= width && this.height <= height;
+            return providerAvailable && rendererReady && this.width > 0 && this.height > 0
+                    && this.width <= width && this.height <= height
+                    && (!presentationRequired || presented && presentationGeneration >= 0);
         }
-        Snapshot ended() { return new Snapshot(compatible, enabled, rendererReady, task, width, height, true, consentOnly); }
-        static Snapshot consent(boolean enabled) { return new Snapshot(true, enabled, false, -1, -1, -1, false, true); }
+
+        boolean sameHost(Snapshot other) {
+            return other != null && pid > 0 && other.pid == pid
+                    && activityInstance != -1 && other.activityInstance == activityInstance;
+        }
+
+        /** A query sampled before the verified task mutation is not evidence of its result.
+         * For a known resize, a previously presented generation from the same renderer
+         * host must not qualify the new surface. Legacy V1 still supplies elapsed_ms. */
+        boolean freshFor(Snapshot before, long notBefore, boolean resized) {
+            if (notBefore >= 0 && sampledAt < notBefore) return false;
+            if (before == null || !resized || before.task != task
+                    || !before.presentationRequired || before.presentationGeneration < 0) return true;
+            // An established extended peer cannot silently downgrade its proof.
+            if (!presentationRequired || presentationGeneration < 0 || pid <= 0 || activityInstance == -1) return false;
+            return !sameHost(before) || presentationGeneration > before.presentationGeneration;
+        }
+        Snapshot ended() { return new Snapshot(compatible, enabled, rendererReady, task, width, height, true, consentOnly,
+                pid, activityInstance, sampledAt, presentationRequired, presented, presentationGeneration); }
+        static Snapshot consent(boolean enabled) { return new Snapshot(true, enabled, false, -1, -1, -1, false, true,
+                -1, -1, -1L, false, false, -1L); }
         static Snapshot unknown() { return new Snapshot(false, false, false, -1); }
     }
     private final Context context;
@@ -215,7 +246,10 @@ final class CompactStartupClient {
                                     + " resumed=" + number(c, "resumed") + " renderer=" + number(c, "renderer_ready")
                                     + " at=" + SystemClock.elapsedRealtime());
                             result = new Snapshot(true, number(c, "enabled") == 1,
-                                    number(c, "renderer_ready") == 1, number(c, "task"), number(c, "width"), number(c, "height"));
+                                    number(c, "renderer_ready") == 1, number(c, "task"), number(c, "width"), number(c, "height"),
+                                    number(c, "pid"), optionalInt(c, "activity_instance"), c.getLong(c.getColumnIndexOrThrow("elapsed_ms")),
+                                    optionalInt(c, "presentation_required") == 1, optionalInt(c, "presented") == 1,
+                                    optionalLong(c, "presentation_generation"));
                         }
                     }
                 }
@@ -285,7 +319,9 @@ final class CompactStartupClient {
         MediaEventTrace.record("compact-startup", "accepted-evidence",
                 "request=" + request + " consent=" + (snapshot.consentKnown ? (snapshot.enabled ? "ON" : "OFF") : "UNKNOWN")
                 + " lastAuthenticated=" + lastAuthenticatedConsent + " provider=" + snapshot.providerAvailable
-                + " task=" + snapshot.task + " renderer=" + snapshot.rendererReady);
+                + " task=" + snapshot.task + " renderer=" + snapshot.rendererReady
+                + " pid=" + snapshot.pid + " activity=" + snapshot.activityInstance
+                + " generation=" + snapshot.presentationGeneration + " sampledAt=" + snapshot.sampledAt);
         callback.accept(lastSnapshot);
     }
     private void scheduleNext(Snapshot snapshot) {
@@ -314,6 +350,12 @@ final class CompactStartupClient {
         Thread thread = new Thread(signal::cancel, "compact-query-cancel"); thread.setDaemon(true); thread.start();
     }
     private static int number(Cursor c, String key) { return c.getInt(c.getColumnIndexOrThrow(key)); }
+    private static int optionalInt(Cursor c, String key) {
+        int column = c.getColumnIndex(key); return column < 0 ? -1 : c.getInt(column);
+    }
+    private static long optionalLong(Cursor c, String key) {
+        int column = c.getColumnIndex(key); return column < 0 ? -1L : c.getLong(column);
+    }
     private void traceFailure(String phase, Exception error) {
         String reason = error.getMessage();
         if (reason == null || !reason.matches("AUTH_MISMATCH|PROTOCOL_MISMATCH|BOOT_UNAVAILABLE|BOOT_MISMATCH|USER_LOCKED|OBSERVER_REQUIRED"))
