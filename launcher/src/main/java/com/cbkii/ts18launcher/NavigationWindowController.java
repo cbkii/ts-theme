@@ -494,6 +494,9 @@ final class NavigationWindowController {
                         if (!finishOperation(operation, result, configuredPackage)) return;
                         retainObservedTask(result, configuredPackage);
                         if (activeTaskId > 0) reconcile(false);
+                        // Consent may have arrived during this read-only discovery. Absence
+                        // must not strand a valid pending acquisition until an unrelated event.
+                        drainPendingWork();
                     });
                 }
                 if (!compactResolved && compactSnapshot.acquisitionEnded) {

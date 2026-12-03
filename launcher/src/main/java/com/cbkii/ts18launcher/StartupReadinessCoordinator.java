@@ -80,7 +80,9 @@ final class StartupReadinessCoordinator {
         boolean waking = screenOff && (trigger == Trigger.HOME_RESUME || trigger == Trigger.SCREEN_ON
                 || trigger == Trigger.ACC_ON);
         if (trigger == Trigger.HOME_RESUME || trigger == Trigger.SCREEN_ON || trigger == Trigger.ACC_ON) {
-            yielded = false;
+            // A media-owned pause/resume is not a new operator HOME epoch.
+            // Preserve an actual input/external-navigation yield until the lease settles.
+            if (staging == null || waking) yielded = false;
             if (screenOff) {
                 screenOff = false;
                 for (MediaSourceKey key : MediaSourceKey.values()) policy.configurationChanged(source(key));
@@ -298,9 +300,12 @@ final class StartupReadinessCoordinator {
         if (staging != null) staging.cancel();
     }
     void noteUserInteraction() {
-        // The user is interacting with HOME: an automatic Maps transaction must not take focus.
-        yielded = true;
-        if (navigation != null) navigation.cancelAutomaticColdStart();
+        // Only actual input dispatch or an explicit UI action reaches this method.
+        // An already yielded epoch needs no further presentation-generation invalidation.
+        if (!yielded) {
+            yielded = true;
+            if (navigation != null) navigation.cancelAutomaticColdStart();
+        }
         StartupTimeline.mark("home.first_input");
     }
     void noteExternalNavigation() {

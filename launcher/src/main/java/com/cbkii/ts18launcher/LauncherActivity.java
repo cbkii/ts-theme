@@ -146,7 +146,11 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         root.addView(mediaText);
         buildDate();
         readinessLoader = new StartupReadinessLoader(this, root,
-                () -> StartupReadinessCoordinator.get(this).dismissLoader());
+                () -> {
+                    StartupReadinessCoordinator coordinator = StartupReadinessCoordinator.get(this);
+                    coordinator.noteUserInteraction();
+                    coordinator.dismissLoader();
+                });
         loaderUi = new StartupReadinessCoordinator.LoaderUi() {
             @Override public void render(String status, boolean visible) { readinessLoader.show(status, visible); }
             @Override public void mask(boolean show) { if (show) readinessLoader.showMask(); else readinessLoader.hideMask(); }
@@ -306,9 +310,26 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         super.onStop();
     }
 
-    @Override public void onUserInteraction() {
-        super.onUserInteraction();
-        StartupReadinessCoordinator.get(this).noteUserInteraction();
+    // Activity.performUserLeaving also invokes onUserInteraction on API29. An internal
+    // prepare-only Activity or automatic map launch must not masquerade as physical input.
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN)
+            StartupReadinessCoordinator.get(this).noteUserInteraction();
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+            StartupReadinessCoordinator.get(this).noteUserInteraction();
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == android.view.MotionEvent.ACTION_SCROLL
+                || action == android.view.MotionEvent.ACTION_BUTTON_PRESS)
+            StartupReadinessCoordinator.get(this).noteUserInteraction();
+        return super.dispatchGenericMotionEvent(event);
     }
 
     @Override protected void onDestroy() {
@@ -384,6 +405,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         AutomotiveUi.styleRailButton(this, appsButton, true);
         appsButton.setOnClickListener(v -> toggleAppDrawer());
         appsButton.setOnLongClickListener(v -> {
+            StartupReadinessCoordinator.get(this).noteExternalNavigation();
             startActivity(new Intent(this, SettingsActivity.class));
             return true;
         });
@@ -1044,6 +1066,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     }
 
     private void openPicker(String key) {
+        StartupReadinessCoordinator.get(this).noteExternalNavigation();
         Intent intent = new Intent(this, AppDrawerActivity.class);
         intent.putExtra(AppDrawerActivity.EXTRA_PICK_KEY, key);
         startActivity(intent);

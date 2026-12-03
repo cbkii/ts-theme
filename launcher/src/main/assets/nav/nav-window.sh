@@ -584,10 +584,14 @@ launch_freeform_once() {
   journal_launch dispatching
   cold_mode=5
   [ "$METHOD" != N2 ] || cold_mode=1
+  # Only automatic acquisition is a no-user-action Activity admission. Manual
+  # dashboard/fullscreen requests retain the original explicit-user flags.
+  cold_flags=0x10000000
+  [ "$COLD_POLICY" != automatic ] || cold_flags=0x10040000
   if [ "$direct_options" = 1 ]; then
     bounded am start --user "$ANDROID_USER" --display 0 --windowingMode "$cold_mode" \
       -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
-      -f 0x10000000 -n "$component" >"$LAUNCH_OUTPUT" 2>&1
+      -f "$cold_flags" -n "$component" >"$LAUNCH_OUTPUT" 2>&1
     LAUNCH_EXIT=$?
     if grep -q -i -E 'Unknown option.*(--windowingMode|--display)' "$LAUNCH_OUTPUT"; then
       # Framework parser refusal proves the first command did not admit an Activity.
@@ -600,7 +604,7 @@ launch_freeform_once() {
   if [ "$direct_options" = 0 ]; then
     bounded am start --user "$ANDROID_USER" \
       -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
-      -f 0x10000000 -n "$component" >"$LAUNCH_OUTPUT" 2>&1
+      -f "$cold_flags" -n "$component" >"$LAUNCH_OUTPUT" 2>&1
     LAUNCH_EXIT=$?
   fi
   check_cold_launch_result FREEFORM_LAUNCH_FAILED FREEFORM_LAUNCH_UNSUPPORTED
@@ -1252,11 +1256,11 @@ case "$action" in
       prepare_until="${TS18_STAGE_UNTIL:-0}"
       valid_uint "$prepare_until" || fail BAD_DEADLINE
       bounded am start --user "$ANDROID_USER" --display 0 -a android.intent.action.MAIN \
-        -c android.intent.category.LAUNCHER -f 0x10000000 -n "$startup_entry" \
+        -c android.intent.category.LAUNCHER -f 0x10040000 -n "$startup_entry" \
         --el org.oxycblt.auxio.extra.PREPARE_UNTIL "$prepare_until" >"$LAUNCH_OUTPUT" 2>&1
     else
       bounded am start --user "$ANDROID_USER" --display 0 -a android.intent.action.MAIN \
-        -c android.intent.category.LAUNCHER -f 0x10000000 -n "$startup_entry" >"$LAUNCH_OUTPUT" 2>&1
+        -c android.intent.category.LAUNCHER -f 0x10040000 -n "$startup_entry" >"$LAUNCH_OUTPUT" 2>&1
     fi
     startup_rc=$?
     if [ "$startup_rc" != 0 ] || grep -q -E 'Error:|Error type|Exception|Permission Denial:' "$LAUNCH_OUTPUT"; then

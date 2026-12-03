@@ -1,0 +1,15 @@
+# TS18 stabilisation — initial corrective stack
+
+Baseline: PR #58 `21592804be63aaa7b24927db20f8e3ad33fd5cfb`, descendant of physically tested PR #57 `e60f3b0`. Keep prior signed testing assets unchanged. Companion tested revisions: Auxio #290 `08c78a7`; Maps #86 `2c861a8`. No N3, OEM, SystemUI, radio or native renderer changes.
+
+## First implementation slice (WP1 / WP2 discovery)
+
+- API29 Activity.performUserLeaving invokes onUserInteraction even without physical input. Six captured boots show the preparation START preceding home.first_input by 39–98 ms. Five completed boots do not establish untouched automatic Maps startup. Replace the generic callback with non-consuming touch/key/generic-motion dispatch observations and explicit drawer/settings/picker/cancel actions.
+- Internal preparation entries use NEW_TASK | NO_USER_ACTION; automatic Maps cold launch uses the same combination, while manual launch retains NEW_TASK. This is supplementary to fixing the launcher callback interpretation.
+- Preserve a genuine yield during a staging-owned HOME pause/resume; avoid repeatedly invalidating the same yielded epoch. Retain the existing single staging owner, focus/readback checks, bounded mask and per-boot journal.
+- Drain pending navigation reconciliation after initial discovery even if no task exists. No additional launch retry.
+- Tests include source-contract guards. Actual API29 callback and physical TS18 verification remain required.
+
+## Not yet complete
+
+Owner/generation-specific leases, lifecycle rearming and explicit-action audit, separate consent freshness/provider state, durable own-screen hold, current renderer-generation qualification, uncertain media completion, command acknowledgement, diagnostics and final paired artefacts remain open. Cold bind cause, native black-map cause and transient input interception remain evidence-gated. Do not treat this first slice as a stable candidate. No claim of audible or physical acceptance.
