@@ -322,6 +322,22 @@ public static void main(String[] args)throws Exception{
  if(!peerFirst){CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();}
  android.view.View.drain();check(RawFreeformTaskBackend.presents==1&&c.startupNavigationReady(),"first HOME needed re-entry after loader expiry / media release");c.destroy();
  }
+ // Actual media lease must survive a pause/resume without onHomeVisible, reject stale
+ // releases, and resume a consent-authorised acquisition with no existing task.
+ RawFreeformTaskBackend.reset();CompactStartupClient.next=CompactStartupClient.Snapshot.unknown();p=new NativeNavigationPanel();c=start(p);
+ Object owner=new Object();check(c.acquireStartupPresentationLease(owner),"lease not acquired");
+ check(!c.acquireStartupPresentationLease(new Object()),"two staging owners admitted");
+ CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();
+ c.releaseStartupPresentationLease(new Object(),true);
+ check(RawFreeformTaskBackend.presents==0,"wrong owner released presentation");
+ c.releaseStartupPresentationLease(owner,true);android.view.View.drain();
+ check(RawFreeformTaskBackend.presents==1&&c.startupNavigationReady(),"absent-task goal stranded after media lease");c.destroy();
+ // Genuine input during staging must not be undone by an internal HOME onStart.
+ RawFreeformTaskBackend.reset();CompactStartupClient.next=CompactStartupClient.Snapshot.unknown();p=new NativeNavigationPanel();c=start(p);
+ owner=new Object();check(c.acquireStartupPresentationLease(owner),"lease not acquired");
+ c.cancelAutomaticColdStart();c.onHomeVisible();CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();
+ c.releaseStartupPresentationLease(owner,true);android.view.View.drain();
+ check(RawFreeformTaskBackend.presents==0,"internal HOME edge erased operator yield");c.destroy();
  // Review F6: Maps' own Settings on top of a healthy task is held, never repaired or latched.
  RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();check(p.configured==1,"baseline compact map");
  RawFreeformTaskBackend.statusTop="app.organicmaps.incar/app.organicmaps.settings.SettingsActivity";RawFreeformTaskBackend.resumeUserActivity=true;

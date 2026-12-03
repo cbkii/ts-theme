@@ -64,6 +64,8 @@ final class NavigationWindowController {
     void setExplicitNavigationListener(Runnable listener) { explicitNavigation = listener; }
 
     private boolean startupPresentationDeferred;
+    // Separate owner-specific media lease from the legacy renderer-only deferral.
+    private Object startupPresentationLease;
     private final CompactStartupClient compactStartup;
     private CompactStartupClient.Snapshot compactSnapshot = CompactStartupClient.Snapshot.unknown();
     private boolean compactResolved;
@@ -160,6 +162,28 @@ final class NavigationWindowController {
     }
 
     /** Order automatic staging only; the controller retains the sole Maps task/launch authority. */
+    boolean acquireStartupPresentationLease(Object owner) {
+        if (owner == null || state == State.DESTROYED || startupPresentationLease != null)
+            return false;
+        startupPresentationLease = owner;
+        MediaEventTrace.record("navigation", "presentation-lease-acquired");
+        return true;
+    }
+
+    void releaseStartupPresentationLease(Object owner, boolean changedTaskPresentation) {
+        if (owner == null || startupPresentationLease != owner) return;
+        // Mark the prior map observation stale before reopening the presentation lane.
+        if (changedTaskPresentation && hasManagedNativeTask()) {
+            needsValidation = true; needsPresentation = true;
+            if (state == State.WINDOWED) state = State.SUSPENDED;
+        }
+        startupPresentationLease = null;
+        MediaEventTrace.record("navigation", "presentation-lease-released");
+        // No managed task is also a valid pending goal. A real operator yield still wins.
+        if (state != State.DESTROYED && uiState.canPresentNavigation() && !automaticColdYielded)
+            reconcile(false);
+    }
+
     void deferAutomaticStartupPresentation(boolean defer) {
         if (startupPresentationDeferred == defer || state == State.DESTROYED) return;
         startupPresentationDeferred = defer;
@@ -266,11 +290,15 @@ final class NavigationWindowController {
 
     void onHomeVisible() {
         if (state == State.DESTROYED) return;
-        if (desiredPresentation != Presentation.COMPACT_HOME) desire(Presentation.COMPACT_HOME);
-        fullscreenGoal = false; fullscreenRequested = false; pendingFullscreenLocation = null;
-        automaticColdYielded = false; startupDiscoveryPerformed = false;
-        if (waitingForHomeFocus) { waitingForHomeFocus = false; clearFailureLatch(); }
-        pendingHomeReturn = 0;
+        // onStart can run during a masked source handoff. That lifecycle edge is
+        // not authority to undo an actual operator yield or supersede an explicit goal.
+        if (startupPresentationLease == null) {
+            if (desiredPresentation != Presentation.COMPACT_HOME) desire(Presentation.COMPACT_HOME);
+            fullscreenGoal = false; fullscreenRequested = false; pendingFullscreenLocation = null;
+            automaticColdYielded = false; startupDiscoveryPerformed = false;
+            if (waitingForHomeFocus) { waitingForHomeFocus = false; clearFailureLatch(); }
+            pendingHomeReturn = 0;
+        }
         updateColdPolicy();
         if (overlayGate.isPending()) { uiState.onHomeVisibleWithOverlay(); overlayGate.onVisible(); return; }
         overlayGate.onVisible();
@@ -454,7 +482,8 @@ final class NavigationWindowController {
         if (desiredPresentation != Presentation.COMPACT_HOME && !fullscreenGoal) return;
         if (waitingForHomeFocus && !force) return;
         if (pendingPeerResult != null && pendingPeerEpoch == presentationEpoch) return;
-        if (startupPresentationDeferred && !force && !normalBootstrapInFlight) return;
+        if ((startupPresentationDeferred || startupPresentationLease != null)
+                && !force && !normalBootstrapInFlight) return;
         if ((!uiState.canPresentNavigation() && !normalBootstrapInFlight) || state == State.DESTROYED || bounds == null || recoveryCallback != null) return;
         if (activeOperationId != 0) { pendingReconcile = true; return; }
         String desiredMode = HomeNavigationSurfacePolicy.mode(activity), desiredPackage = selectedPackage();

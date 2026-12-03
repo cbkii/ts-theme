@@ -10,6 +10,10 @@ Baseline: PR #58 `21592804be63aaa7b24927db20f8e3ad33fd5cfb`, descendant of physi
 - Drain pending navigation reconciliation after initial discovery even if no task exists. No additional launch retry.
 - Tests include source-contract guards. Actual API29 callback and physical TS18 verification remain required.
 
+## Owner-specific presentation lease
+
+The staging transaction owns a unique object lease. Only that owner releases it; release invalidates a prior managed presentation before reconciling an authorised goal even without a task. Internal onStart during the lease cannot reset a genuine operator yield. Host controller harness covers wrong-owner release, absent-task continuation and real yield preservation. API29 and device testing remain outstanding.
+
 ## Not yet complete
 
-Owner/generation-specific leases, lifecycle rearming and explicit-action audit, separate consent freshness/provider state, durable own-screen hold, current renderer-generation qualification, uncertain media completion, command acknowledgement, diagnostics and final paired artefacts remain open. Cold bind cause, native black-map cause and transient input interception remain evidence-gated. Do not treat this first slice as a stable candidate. No claim of audible or physical acceptance.
+Further lifecycle rearming and explicit-action audit, separate consent freshness/provider state, durable own-screen hold, current renderer-generation qualification, uncertain media completion, command acknowledgement, diagnostics and final paired artefacts remain open. Cold bind cause, native black-map cause and transient input interception remain evidence-gated. Do not treat this first slice as a stable candidate. No claim of audible or physical acceptance.

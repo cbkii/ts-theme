@@ -65,7 +65,10 @@ final class MaskedSourcePreparation {
             finish(false); return;
         }
         main.postDelayed(this::cancel, Math.max(1L, deadline - SystemClock.elapsedRealtime()));
-        if (navigation != null) { presentationLeased = true; navigation.deferAutomaticPresentation(true); }
+        if (navigation != null) {
+            presentationLeased = navigation.acquirePresentationLease(this);
+            if (!presentationLeased) { finish(false); return; }
+        }
         awaitNavigation();
     }
 
@@ -250,10 +253,10 @@ final class MaskedSourcePreparation {
         ended = true;
         main.removeCallbacksAndMessages(null);
         loader.hide();
-        if (navigation != null && presentationLeased) navigation.deferAutomaticPresentation(false);
-        // This transaction changed task focus/z-order (parked the map and/or started a source
-        // Activity). The navigation owner re-verifies and re-presents; WINDOWED is no longer proof.
-        if (navigation != null && (mapParked || dispatched)) navigation.restorePresentationAfterStaging();
+        // Only the acquiring transaction can release the lease. Invalidate the old
+        // presentation before continuing, including a pending goal with no task yet.
+        if (navigation != null && presentationLeased)
+            navigation.releasePresentationLease(this, mapParked || dispatched);
         io.shutdown();
         released.run();
         MediaEventTrace.record("startup-loader", ready ? "background-ready" : "released", pkg);

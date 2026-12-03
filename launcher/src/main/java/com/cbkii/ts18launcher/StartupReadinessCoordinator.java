@@ -20,6 +20,13 @@ final class StartupReadinessCoordinator {
         boolean busy();
         void reconcile();
         default void deferAutomaticPresentation(boolean defer) { }
+        default boolean acquirePresentationLease(Object owner) {
+            deferAutomaticPresentation(true); return true;
+        }
+        default void releasePresentationLease(Object owner, boolean changedTaskPresentation) {
+            if (changedTaskPresentation) restorePresentationAfterStaging();
+            deferAutomaticPresentation(false);
+        }
         default int taskId() { return -1; }
         default void refreshEvidence() { }
         default void watchEvidence() { refreshEvidence(); }
@@ -301,11 +308,8 @@ final class StartupReadinessCoordinator {
     }
     void noteUserInteraction() {
         // Only actual input dispatch or an explicit UI action reaches this method.
-        // An already yielded epoch needs no further presentation-generation invalidation.
-        if (!yielded) {
-            yielded = true;
-            if (navigation != null) navigation.cancelAutomaticColdStart();
-        }
+        yielded = true;
+        if (navigation != null) navigation.cancelAutomaticColdStart();
         StartupTimeline.mark("home.first_input");
     }
     void noteExternalNavigation() {

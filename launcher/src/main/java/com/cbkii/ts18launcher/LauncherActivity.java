@@ -130,6 +130,12 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
             @Override public void deferAutomaticPresentation(boolean defer) {
                 navigationWindowController.deferAutomaticStartupPresentation(defer);
             }
+            @Override public boolean acquirePresentationLease(Object owner) {
+                return navigationWindowController.acquireStartupPresentationLease(owner);
+            }
+            @Override public void releasePresentationLease(Object owner, boolean changedTaskPresentation) {
+                navigationWindowController.releaseStartupPresentationLease(owner, changedTaskPresentation);
+            }
             @Override public void restorePresentationAfterStaging() {
                 navigationWindowController.restorePresentationAfterStaging();
             }
