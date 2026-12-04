@@ -36,6 +36,10 @@ Auxio #290 reconciled with dev through `0a12caaa27c69bc072186fc47b3254f1959eb5cb
 
 Authenticated peer invalidations immediately revoke new cold-launch consent, without conflating it with the last live provider observation. An in-flight receipt raced by the invalidation must be refreshed. Duplicate preference changes do not reset task discovery. A provider-loss or current-host/map-return edge permits read-only reconsideration of a held own-screen task. Renderer-only timeout first rechecks existing geometry rather than re-presenting it. Scheduled media refresh is no longer mislabelled HOME_RESUME, and a genuine HOME lifecycle edge or wake is required to clear the coordinator yield. Updated stale active N3 roadmap language. Actual TS18 acceptance remains NOT_RUN.
 
+## Media admission and transport evidence (WP4)
+
+Browser attempt IDs, actual caller UID/PID, resolved component, callback failure versus synchronous exception, and session-token outcomes are logged without extra binds. Auxio #290 adds service/prepare admission and root-result evidence at `38427d29f793134a4db2cfb0579d9ba57f9dade4`; the paired source pin follows this exact revision. Local transport operation IDs distinguish dispatch and result for overlapping commands. These are diagnostic identities, not a new cross-UID acknowledgement protocol or proof of audible playback. Preserve existing one-send/one-observed-commit semantics and no replay. Navigation panel avoids unchanged status/description/visibility writes. CI and physical qualification remain separate.
+
 ## Not yet complete
 
 Further lifecycle rearming and explicit-action audit, after-deadline media completion classification, command acknowledgement, diagnostics and final paired artefacts remain open. Cold bind cause, native black-map cause and transient input interception remain evidence-gated. Do not treat this first slice as a stable candidate. No claim of audible or physical acceptance.

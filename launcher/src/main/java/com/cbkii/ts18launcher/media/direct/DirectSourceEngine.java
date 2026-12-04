@@ -97,6 +97,7 @@ public final class DirectSourceEngine {
     private final Labels labels;
     private final Starter starter;
     private MediaBackend.StateListener listener;
+    private java.util.function.BiConsumer<String, String> operationTrace = (event, detail) -> { };
 
     private boolean attached;
     private String packageName = "";
@@ -145,6 +146,19 @@ public final class DirectSourceEngine {
     }
 
     public void setListener(MediaBackend.StateListener listener) { this.listener = listener; }
+    void setOperationTrace(java.util.function.BiConsumer<String, String> trace) {
+        operationTrace = trace == null ? (event, detail) -> { } : trace;
+    }
+
+    private String operationDetail(Pending pending) {
+        return key + " op=" + pending.opId + " generation=" + pending.generation
+                + " action=" + pending.operation + " created=" + pending.createdMs;
+    }
+
+    private boolean dispatchPending(Pending pending, long deadline) {
+        operationTrace.accept("operation-dispatch", operationDetail(pending) + " deadline=" + deadline);
+        return dispatch(pending.token, pending.operation, deadline);
+    }
 
     public boolean attached() { return attached; }
 
@@ -359,7 +373,7 @@ public final class DirectSourceEngine {
         pending.createdMs = clock.nowMs();
         if (callback != null) pending.callbacks.add(callback);
         long deadline = Math.min(deadlineElapsedMs, clock.nowMs() + PLAY_ACK_MS);
-        if (!dispatch(token, operation, deadline)) {
+        if (!dispatchPending(pending, deadline)) {
             // The session vanished between observation and dispatch. Report it; do not retry.
             deliverAll(pending, new MediaCommandResult(MediaCommandResult.Outcome.SOURCE_LOST,
                     labels.appLabel(packageName) + " stopped responding", false, false));
@@ -554,7 +568,7 @@ public final class DirectSourceEngine {
                 current);
         play.createdMs = start.createdMs;
         play.callbacks.addAll(start.callbacks);
-        if (!dispatch(pinnedToken, DirectOperation.PLAY, deadline)) {
+        if (!dispatchPending(play, deadline)) {
             deliverAll(play, new MediaCommandResult(MediaCommandResult.Outcome.SOURCE_LOST,
                     labels.appLabel(packageName) + " stopped responding", false, false));
             return;
@@ -869,7 +883,10 @@ public final class DirectSourceEngine {
         if (callback != null) callback.onResult(result);
     }
 
-    private static void deliverAll(Pending pending, MediaCommandResult result) {
+    private void deliverAll(Pending pending, MediaCommandResult result) {
+        operationTrace.accept("operation-result", operationDetail(pending)
+                + " result=" + result.outcome + " dispatched=" + result.dispatched
+                + " elapsed=" + Math.max(0L, clock.nowMs() - pending.createdMs));
         for (MediaBackend.ResultCallback callback : new ArrayList<>(pending.callbacks)) callback.onResult(result);
     }
 }

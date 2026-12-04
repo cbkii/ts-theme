@@ -67,19 +67,25 @@ final class NativeNavigationPanel extends FrameLayout {
     void setRecoveryActions(Runnable retry, Runnable fullscreen) { compactAction = retry; }
     private void showAction(String detail, Runnable action) {
         openAction = action;
-        openNavigation.setContentDescription(detail == null || detail.isEmpty()
-                ? "Open navigation" : "Open navigation · " + detail);
-        openNavigation.setVisibility(action == null ? View.GONE : View.VISIBLE);
+        String description = detail == null || detail.isEmpty()
+                ? "Open navigation" : "Open navigation · " + detail;
+        if (!android.text.TextUtils.equals(openNavigation.getContentDescription(), description))
+            openNavigation.setContentDescription(description);
+        int visibility = action == null ? View.GONE : View.VISIBLE;
+        if (openNavigation.getVisibility() != visibility) openNavigation.setVisibility(visibility);
+    }
+    private void setStatus(CharSequence next) {
+        if (!android.text.TextUtils.equals(status.getText(), next)) status.setText(next);
     }
     void showStartupUnavailable(Runnable retry) {
-        status.setText(activity.getString(R.string.navigation_startup_unavailable));
+        setStatus(activity.getString(R.string.navigation_startup_unavailable));
         showAction(activity.getString(R.string.navigation_retry_action), retry);
     }
-    void showStarting(String label, String backend) { status.setText(backend); showAction("Restore map here", compactAction); }
-    void showConfigured(String detail, Runnable openFullscreen) { status.setText(""); showAction("Restore map here", compactAction); }
-    void showFailure(String detail, Runnable retry, Runnable openFullscreen) { status.setText(activity.getString(R.string.navigation_retry_status, detail)); showAction("Restore map here", retry); }
-    void showUnavailable(String detail, Runnable openFullscreen) { status.setText(detail); showAction(detail, openFullscreen); }
-    void showFullscreenOnly(String label, Runnable openFullscreen) { status.setText(label); showAction(label, openFullscreen); }
+    void showStarting(String label, String backend) { setStatus(backend); showAction("Restore map here", compactAction); }
+    void showConfigured(String detail, Runnable openFullscreen) { setStatus(""); showAction("Restore map here", compactAction); }
+    void showFailure(String detail, Runnable retry, Runnable openFullscreen) { setStatus(activity.getString(R.string.navigation_retry_status, detail)); showAction("Restore map here", retry); }
+    void showUnavailable(String detail, Runnable openFullscreen) { setStatus(detail); showAction(detail, openFullscreen); }
+    void showFullscreenOnly(String label, Runnable openFullscreen) { setStatus(label); showAction(label, openFullscreen); }
     void applyAppearance(Activity activity) {
         setBackgroundColor(AutomotiveUi.color(activity, R.color.ui_black));
         actionCircle.setColor(AutomotiveUi.color(activity, R.color.ui_text));
