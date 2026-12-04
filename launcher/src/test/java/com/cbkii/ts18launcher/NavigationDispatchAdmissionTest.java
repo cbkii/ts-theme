@@ -28,7 +28,7 @@ public class NavigationDispatchAdmissionTest {
         helper = new NavigationRootHelper(context);
         boolean[] admitted = {true};
         helper.admission = ignored -> admitted[0];
-        helper.setColdLaunchPolicy("automatic");
+        helper.setColdLaunchPolicy("automatic", android.os.SystemClock.elapsedRealtime() + 8000L);
         assertEquals("automatic", helper.dispatchColdPolicy());
         assertTrue(com.cbkii.ts18launcher.navigation.NavigationAutomaticAdmission.isActive());
         assertEquals("deny", helper.dispatchColdPolicy());
@@ -36,6 +36,17 @@ public class NavigationDispatchAdmissionTest {
         releaseDirectAdmission();
         // A call, lock or HOME change after the policy was set must stop the spawn.
         admitted[0] = false;
+        assertEquals("deny", helper.dispatchColdPolicy());
+        assertFalse(com.cbkii.ts18launcher.navigation.NavigationAutomaticAdmission.isActive());
+    }
+
+    @Test public void expiredAndMissingConsentCannotClaimAutomaticLaunch() {
+        helper = new NavigationRootHelper(RuntimeEnvironment.getApplication());
+        helper.admission = ignored -> true;
+        helper.setColdLaunchPolicy("automatic", android.os.SystemClock.elapsedRealtime());
+        assertEquals("deny", helper.dispatchColdPolicy());
+        assertFalse(com.cbkii.ts18launcher.navigation.NavigationAutomaticAdmission.isActive());
+        helper.setColdLaunchPolicy("automatic");
         assertEquals("deny", helper.dispatchColdPolicy());
         assertFalse(com.cbkii.ts18launcher.navigation.NavigationAutomaticAdmission.isActive());
     }
