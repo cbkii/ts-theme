@@ -46,7 +46,7 @@ Separate duplicate HOME visibility from explicit CATEGORY_HOME delivery and actu
 
 ## Late source readiness after alternate admission
 
-The alternate preparation owns a fresh readiness generation even if the browser ledger had already failed. Retain its original Activity/transport deadline and first failure boundary. A late current-session observation may update passive readiness but must not dispatch or replay Play; a stale browser callback cannot complete the alternate generation. Added JVM policy and real coordinator-harness coverage. The paired source pin now includes Auxio's warm retired-intent regression and explicitly limited v3.5.0 provenance (`1f2bc4f75b5ec0526e123c63980a1f15349ce6e4`).
+The alternate preparation owns a fresh readiness generation even if the browser ledger had already failed. Retain its original Activity/transport deadline and first failure boundary. A late current-session observation may update passive readiness but must not dispatch or replay Play; a stale browser callback cannot complete the alternate generation. Added JVM policy and real coordinator-harness coverage. The paired source pin now includes Auxio's cold/warm retired-intent regression and explicitly limited v3.5.0 provenance (`367006d14254419875afa5073c03b430b00a50b5`).
 
 ## Repository-derived physical validation v3.7.0
 
