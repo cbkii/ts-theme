@@ -148,7 +148,7 @@ final class StartupReadinessCoordinator {
         if (ready(state)) {
             readySessions.put(key, state);
             cancelRecovery(key);
-            policy.observedReady(source(key), now);
+            recordObservedReady(key, now);
             if (state.playing()) policy.active(source(key), now);
             return;
         }
@@ -165,7 +165,7 @@ final class StartupReadinessCoordinator {
             recovery.remove(key);
             if (destroyed || screenOff || policy.record(source(key)).generation != generation) return;
             MediaSourceState latest = Ts18LauncherApplication.mediaFacade(context).state(key);
-            if (ready(latest)) { policy.observedReady(source(key), SystemClock.elapsedRealtime()); return; }
+            if (ready(latest)) { recordObservedReady(key, SystemClock.elapsedRealtime()); return; }
             policy.fail(source(key), generation, "readiness not observed", SystemClock.elapsedRealtime());
             // At most three attempts in this session. Later wake/config/source recovery rearms it.
             if (policy.record(source(key)).attempts < StartupReadinessPolicy.MAX_ATTEMPTS_PER_BOOT) {
@@ -204,7 +204,7 @@ final class StartupReadinessCoordinator {
             if (state != null && ready(latest)) {
                 readySessions.put(state.key, latest);
                 cancelRecovery(state.key);
-                policy.observedReady(source(state.key), SystemClock.elapsedRealtime());
+                recordObservedReady(state.key, SystemClock.elapsedRealtime());
             } else if (state != null && !retainsReadiness(latest)
                     && (latest.availability == MediaSourceState.Availability.SOURCE_LOST
                     || policy.record(source(state.key)).state == State.READY
@@ -214,6 +214,16 @@ final class StartupReadinessCoordinator {
             }
             tryAutomaticMusicRecovery();
         });
+    }
+
+    private void recordObservedReady(MediaSourceKey key, long now) {
+        StartupReadinessPolicy.Record prior = policy.record(source(key));
+        boolean late = prior.state == State.UNCERTAIN && prior.method == Method.ACTIVITY_BOOTSTRAP;
+        long previousCompletion = prior.finishedMs;
+        if (policy.observedReady(source(key), now) && late)
+            MediaEventTrace.record("startup", "late-source-ready",
+                    key + " generation=" + prior.generation + " afterCompletionMs="
+                    + Math.max(0L, now - previousCompletion) + " transportAuthority=none");
     }
 
     private void cancelRecovery(MediaSourceKey key) {
@@ -257,8 +267,8 @@ final class StartupReadinessCoordinator {
                 || !AuxioPreparationContract.supported(context)) return;
         automaticMusicAttempted = true;
         cancelRecovery(MediaSourceKey.MUSIC);
-        int generation = policy.record(Source.MUSIC).generation;
-        policy.changeMethod(Source.MUSIC, Method.ACTIVITY_BOOTSTRAP);
+        int generation = policy.beginAlternate(Source.MUSIC, SystemClock.elapsedRealtime());
+        if (generation < 0) return;
         MaskedSourcePreparation transaction = new MaskedSourcePreparation(home, loaderUi, navigation,
                 () -> staging = null);
         staging = transaction;
@@ -268,9 +278,16 @@ final class StartupReadinessCoordinator {
             if (destroyed) return;
             long now = SystemClock.elapsedRealtime();
             if (ready) policy.ready(Source.MUSIC, generation, now);
-            else if (transaction.launchAdmittedOrUncertain())
+            else if (transaction.launchAdmittedOrUncertain()) {
                 policy.uncertain(Source.MUSIC, generation, "Activity admitted; readiness not observed", now);
-            else policy.block(Source.MUSIC, generation, "Prepare-only Activity admission blocked", now);
+                // A committed session may already be visible when the staging receipt
+                // expires. Adopt only the current configured source, without Play or
+                // reopening the expired operator window.
+                MediaSourceState latest = Ts18LauncherApplication.mediaFacade(context).state(MediaSourceKey.MUSIC);
+                if (!screenOff && policy.record(Source.MUSIC).generation == generation
+                        && identity.equals(latest.packageName + ":" + latest.engine) && ready(latest))
+                    recordObservedReady(MediaSourceKey.MUSIC, now);
+            } else policy.block(Source.MUSIC, generation, "Prepare-only Activity admission blocked", now);
         });
     }
 

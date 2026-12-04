@@ -44,6 +44,10 @@ Browser attempt IDs, actual caller UID/PID, resolved component, callback failure
 
 Separate duplicate HOME visibility from explicit CATEGORY_HOME delivery and actual stop/return, preserving internal N2 and media handoffs. Real input, accessibility-dispatched media actions and BACK yield automatic work; a still-passive staging transaction is cancelled, whereas a joined explicit transaction retains its original deadline. A staging-owned HOME pause remains internal even if release precedes resume. Tests distinguish duplicate visibility from explicit HOME rearm.
 
+## Late source readiness after alternate admission
+
+The alternate preparation owns a fresh readiness generation even if the browser ledger had already failed. Retain its original Activity/transport deadline and first failure boundary. A late current-session observation may update passive readiness but must not dispatch or replay Play; a stale browser callback cannot complete the alternate generation. Added JVM policy and real coordinator-harness coverage. The paired source pin now includes Auxio's warm retired-intent regression and explicitly limited v3.5.0 provenance (`1f2bc4f75b5ec0526e123c63980a1f15349ce6e4`).
+
 ## Not yet complete
 
-Further lifecycle rearming and explicit-action audit, after-deadline media completion classification, command acknowledgement, diagnostics and final paired artefacts remain open. Cold bind cause, native black-map cause and transient input interception remain evidence-gated. Do not treat this first slice as a stable candidate. No claim of audible or physical acceptance.
+command acknowledgement, diagnostics and final paired artefacts remain open. Cold bind cause, native black-map cause and transient input interception remain evidence-gated. Do not treat this first slice as a stable candidate. No claim of audible or physical acceptance.

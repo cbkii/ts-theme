@@ -128,6 +128,23 @@ public class StartupReadinessPolicyTest {
         assertTrue(third > second);
         assertFalse(p.ready(Source.MUSIC, second, 400));
     }
+    @Test public void alternateAdmissionHasItsOwnGenerationAndLateReadinessCannotReplay() {
+        StartupReadinessPolicy p = new StartupReadinessPolicy();
+        int browser = p.begin(Source.MUSIC, Trigger.BOOT, Method.BROWSER, 1);
+        p.fail(Source.MUSIC, browser, "browser failure", 200);
+        int alternate = p.beginAlternate(Source.MUSIC, 300);
+        assertTrue(alternate > browser);
+        assertEquals(1, p.record(Source.MUSIC).attempts);
+        assertEquals("browser failure", p.record(Source.MUSIC).firstFailingBoundary);
+        assertFalse(p.ready(Source.MUSIC, browser, 400));
+        assertTrue(p.uncertain(Source.MUSIC, alternate, "timeout", 12300));
+        assertFalse(p.admit(Source.MUSIC, Trigger.READINESS_CHANGED, 14000));
+        assertTrue(p.observedReady(Source.MUSIC, 14000));
+        assertEquals(State.READY, p.record(Source.MUSIC).state);
+        assertEquals(-1, p.beginAlternate(Source.MUSIC, 15000));
+        assertFalse(p.ready(Source.MUSIC, alternate, 15000));
+    }
+
     @Test public void missingBootCounterDoesNotManufactureAReboot() {
         assertEquals(Kind.HOME_RETURN, classify(Trigger.HOME_RESUME, -1, 10));
     }

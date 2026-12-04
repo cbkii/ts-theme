@@ -117,6 +117,21 @@ final class StartupReadinessPolicy {
 
     void changeMethod(Source source, Method method) { records.get(source).method = method; }
 
+    /** The one alternate Activity admission owns its own completion generation.
+     * It does not spend another browser attempt or erase the earliest failure. */
+    int beginAlternate(Source source, long now) {
+        Record r = records.get(source);
+        if (r.state == State.READY || r.state == State.ACTIVE || r.activityLaunchAccepted) return -1;
+        if (r.firstFailingBoundary.isEmpty()) r.firstFailingBoundary = "browser connection failed";
+        r.state = State.STARTING;
+        r.method = Method.ACTIVITY_BOOTSTRAP;
+        r.generation = ++nextGeneration;
+        r.startedMs = now;
+        r.finishedMs = -1L;
+        r.activityLaunchAccepted = true;
+        return r.generation;
+    }
+
     /** Stale generation results are ignored, so a superseded transaction cannot flip state. */
     boolean ready(Source source, int generation, long now) {
         return finish(source, generation, State.READY, "", now);
