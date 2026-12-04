@@ -1,0 +1,55 @@
+name: Assemble TS18 v3.7 exact candidate
+on:
+  push:
+    branches: ['packaging/ts18-v3.7-a9932cc']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out frozen qualified collector source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a9932ccb3a0f6ef12627fb7d349dbdbe7d67e776
+          persist-credentials: false
+      - name: Qualify and package immutable selection
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'a9932ccb3a0f6ef12627fb7d349dbdbe7d67e776'
+          python3 -m unittest discover -s tests -p test_physical_validation.py -v
+          mkdir -p dist
+          cat > dist/EXPECTED-APKS.tsv <<'EOF'
+          com.cbkii.ts18launcher a9932ccb3a0f6ef12627fb7d349dbdbe7d67e776 ff326732e7392eef700d032f094bc6d62d2371b68e573d72da7eaf7b380769d3
+          com.tw.media b13a0b9eb863b6c5423623189420c294ed740f7d 14367d4344191e259b205cd6abc085b5f09f5765718dc04a7329d7c17a321209
+          app.organicmaps.incar 2c861a86b02eb74298e5b99d10bb6a728180c2c3 89c50c632a962333bc578affdd0aa0a4480b9bf17d0d6882f8e5ebae97e749b1
+          EOF
+          python3 scripts/diagnostics/build-physical-validation.py --selection dist/EXPECTED-APKS.tsv --collector-source a9932ccb3a0f6ef12627fb7d349dbdbe7d67e776 --output dist/TS18-Validation-Magisk-v3.7.0-a9932cc.zip
+          python3 - <<'PY'
+          import hashlib, json, pathlib, zipfile
+          p = pathlib.Path('dist/TS18-Validation-Magisk-v3.7.0-a9932cc.zip')
+          rows = {line.split()[0]: line.split()[1:] for line in pathlib.Path('dist/EXPECTED-APKS.tsv').read_text().splitlines()}
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              assert 'version=v3.7.0' in z.read('module.prop').decode()
+              assert {line.split()[0]: line.split()[1:] for line in z.read('expected-apks.tsv').decode().splitlines()} == rows
+              prov = json.loads(z.read('SOURCE-PROVENANCE.json'))
+              assert prov['collector_source'] == 'a9932ccb3a0f6ef12627fb7d349dbdbe7d67e776'
+              assert prov['application_selection'] == {k: {'source': v[0], 'apk_sha256': v[1]} for k,v in rows.items()}
+              for line in z.read('SOURCES.sha256').decode().splitlines():
+                  digest, name = line.split('  ', 1)
+                  assert hashlib.sha256(z.read(name)).hexdigest() == digest, name
+              pathlib.Path('dist/START-HERE.md').write_bytes(z.read('START-HERE.md'))
+              assert z.getinfo('service.sh').external_attr >> 16 & 0o111
+          print('PASS: module CRC, source manifest, exact selection, version, provenance and executable mode')
+          PY
+          (cd dist && sha256sum TS18-Validation-Magisk-v3.7.0-a9932cc.zip > SHA256SUMS)
+      - name: Upload exact physical validation module
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: TS18-v3.7.0-a9932cc-matched-validation
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
