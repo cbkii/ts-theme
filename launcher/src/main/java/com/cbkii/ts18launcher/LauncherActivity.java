@@ -220,7 +220,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
             root.clearFocus();
             appsButton.requestFocus();
             root.bringToFront();
-            root.post(this::updateNavigationSurface);
+            root.post(() -> updateNavigationSurface(true));
             ProcessMediaSessionMonitor.refresh(this);
             scheduleMediaReadiness();
         }
@@ -351,6 +351,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     }
 
     @Override public void onBackPressed() {
+        StartupReadinessCoordinator.get(this).noteUserInteraction();
         if (StartupReadinessCoordinator.get(this).dismissLoader()) return;
         if (appDrawerPanel != null && appDrawerPanel.isOpen()) { appDrawerPanel.hidePanel(); return; }
         if (launchedAsHome || HomeMode.isDefaultHome(this)) return;
@@ -520,6 +521,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     }
 
     private void radioCommand(MediaListenerService.Command command) {
+        StartupReadinessCoordinator.get(this).noteUserInteraction();
         reconcileMediaConfiguration();
         selectSource(MediaSelection.RADIO);
         String radioPackage = RadioProvider.resolvePackage(this);
@@ -535,6 +537,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     }
 
     private void musicCommand(MediaListenerService.Command command) {
+        StartupReadinessCoordinator.get(this).noteUserInteraction();
         reconcileMediaConfiguration();
         selectSource(MediaSelection.MUSIC);
         String musicPackage = musicControlPackage();
@@ -701,14 +704,16 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     }
 
     /** Presents the single HOME navigation surface: the native panel and its window owner. */
-    private void updateNavigationSurface() {
+    private void updateNavigationSurface() { updateNavigationSurface(false); }
+
+    private void updateNavigationSurface(boolean explicitHome) {
         if (redirectingToHome || isFinishing()) return;
         nativeNavigationPanel.setVisibility(View.VISIBLE);
         if (appDrawerPanel != null && appDrawerPanel.isOpen()) {
             navigationWindowController.onLauncherOverlayOpened();
             return;
         }
-        navigationWindowController.onHomeVisible();
+        navigationWindowController.onHomeVisible(explicitHome);
     }
 
     private void scheduleGeometry() {

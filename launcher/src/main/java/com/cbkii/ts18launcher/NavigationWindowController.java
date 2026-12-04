@@ -322,19 +322,23 @@ final class NavigationWindowController {
         panel.setRecoveryActions(this::retry, () -> openFullscreen(null));
     }
 
-    void onHomeVisible() {
+    void onHomeVisible() { onHomeVisible(false); }
+
+    void onHomeVisible(boolean explicitHome) {
         if (state == State.DESTROYED) return;
+        boolean newHome = startupPresentationLease == null && !normalBootstrapInFlight
+                && (homeStopped || !uiState.canPresentNavigation() || explicitHome);
         // Repeated layout/visibility callbacks are not new HOME admissions. A real
         // stop/start or overlay exit can recheck the held task, as can explicit Retry.
-        if (heldUserActivityTask > 0 && !homeStopped && uiState.canPresentNavigation()
+        if (heldUserActivityTask > 0 && !newHome && !homeStopped && uiState.canPresentNavigation()
                 && configuredPackage.equals(selectedPackage())
                 && configuredMode.equals(HomeNavigationSurfacePolicy.mode(activity))
                 && testingProfile.equals(TestingProfiles.navigation(activity) + "/" + TestingProfiles.transition(activity)))
             return;
-        if (startupPresentationLease == null) heldUserActivityTask = -1;
+        if (newHome) heldUserActivityTask = -1;
         // onStart can run during a masked source handoff. That lifecycle edge is
         // not authority to undo an actual operator yield or supersede an explicit goal.
-        if (startupPresentationLease == null) {
+        if (newHome) {
             if (desiredPresentation != Presentation.COMPACT_HOME) desire(Presentation.COMPACT_HOME);
             fullscreenGoal = false; fullscreenRequested = false; pendingFullscreenLocation = null;
             automaticColdYielded = false; startupDiscoveryPerformed = false;

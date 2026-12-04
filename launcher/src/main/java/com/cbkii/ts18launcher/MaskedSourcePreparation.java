@@ -207,7 +207,12 @@ final class MaskedSourcePreparation {
 
     boolean launchAdmittedOrUncertain() { return dispatched; }
 
-    boolean serves(String packageName) { return !ended && packageName.equals(pkg); }
+    boolean serves(String packageName) { return !ended && !cancelRequested && packageName.equals(pkg); }
+    // A genuine operator interaction wins over passive preparation. Once an explicit
+    // request has joined this transaction, the existing deadline still owns it.
+    void yieldToOperator() {
+        if (automatic && completions.size() == 1) cancel();
+    }
     void join(Consumer<Boolean> callback) { if (!ended) completions.add(callback); }
 
     private void postLaunchFailed() { main.post(() -> { launchInFlight = false; cleanupAfterLaunch(); }); }

@@ -40,6 +40,10 @@ Authenticated peer invalidations immediately revoke new cold-launch consent, wit
 
 Browser attempt IDs, actual caller UID/PID, resolved component, callback failure versus synchronous exception, and session-token outcomes are logged without extra binds. Auxio #290 adds service/prepare admission and root-result evidence at `38427d29f793134a4db2cfb0579d9ba57f9dade4`; the paired source pin follows this exact revision. Local transport operation IDs distinguish dispatch and result for overlapping commands. These are diagnostic identities, not a new cross-UID acknowledgement protocol or proof of audible playback. Preserve existing one-send/one-observed-commit semantics and no replay. Navigation panel avoids unchanged status/description/visibility writes. CI and physical qualification remain separate.
 
+## Explicit operator and HOME authority
+
+Separate duplicate HOME visibility from explicit CATEGORY_HOME delivery and actual stop/return, preserving internal N2 and media handoffs. Real input, accessibility-dispatched media actions and BACK yield automatic work; a still-passive staging transaction is cancelled, whereas a joined explicit transaction retains its original deadline. A staging-owned HOME pause remains internal even if release precedes resume. Tests distinguish duplicate visibility from explicit HOME rearm.
+
 ## Not yet complete
 
 Further lifecycle rearming and explicit-action audit, after-deadline media completion classification, command acknowledgement, diagnostics and final paired artefacts remain open. Cold bind cause, native black-map cause and transient input interception remain evidence-gated. Do not treat this first slice as a stable candidate. No claim of audible or physical acceptance.

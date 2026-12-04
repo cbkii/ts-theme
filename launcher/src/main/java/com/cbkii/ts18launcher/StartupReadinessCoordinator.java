@@ -58,7 +58,7 @@ final class StartupReadinessCoordinator {
     private NavigationHook navigation;
     private LoaderUi loaderUi;
     private long epoch;
-    private boolean homeResumed, yielded, destroyed;
+    private boolean homeResumed, yielded, destroyed, internalHomePause;
     private final java.util.Map<MediaSourceKey, String> configured = new java.util.EnumMap<>(MediaSourceKey.class);
     private final java.util.Map<MediaSourceKey, MediaSourceState> readySessions = new java.util.EnumMap<>(MediaSourceKey.class);
     private final java.util.Map<MediaSourceKey, Runnable> recovery = new java.util.EnumMap<>(MediaSourceKey.class);
@@ -295,12 +295,16 @@ final class StartupReadinessCoordinator {
     void onHomeResumed(Activity activity) {
         boolean newHomeResume = !homeResumed || homeHost.get() != activity;
         homeHost = new java.lang.ref.WeakReference<>(activity);
-        if (newHomeResume && staging == null) yielded = false;
+        if (newHomeResume && staging == null && !internalHomePause) yielded = false;
+        internalHomePause = false;
         homeResumed = true;
         if (initialAdmission != null) { main.removeCallbacks(initialAdmission); initialAdmission = null; }
         onTrigger(Trigger.HOME_RESUME);
     }
-    void onHomePaused() { homeResumed = false; }
+    void onHomePaused() {
+        internalHomePause = staging != null;
+        homeResumed = false;
+    }
     void onHomeFocusChanged() { }
     void onScreenOff() {
         yielded = true; screenOff = true;
@@ -312,6 +316,7 @@ final class StartupReadinessCoordinator {
         // Only actual input dispatch or an explicit UI action reaches this method.
         yielded = true;
         if (navigation != null) navigation.cancelAutomaticColdStart();
+        if (staging != null) staging.yieldToOperator();
         StartupTimeline.mark("home.first_input");
     }
     void noteExternalNavigation() {

@@ -171,7 +171,7 @@ public static void main(String[] args)throws Exception{
  check(external[0]==1&&RawFreeformTaskBackend.suspends==0&&p.configured==0,"obsolete drawer parking stole external app focus");c.destroy();
  // A successful fullscreen goal is complete; a resumed HOME without onStop may compact again.
  RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
- RawFreeformTaskBackend.fullscreenCode="SUCCESS";c.openFullscreen(null);c.onHomeVisible();android.view.View.drain();
+ RawFreeformTaskBackend.fullscreenCode="SUCCESS";c.openFullscreen(null);c.onHomeVisible(true);android.view.View.drain();
  check(RawFreeformTaskBackend.fullscreens==1&&p.configured==2,"completed fullscreen goal stole HOME again");
  // A mode-only fullscreen result with old compact bounds must remain a failure.
  RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
@@ -191,6 +191,11 @@ public static void main(String[] args)throws Exception{
  java.lang.reflect.Method retry=NavigationWindowController.class.getDeclaredMethod("retry");retry.setAccessible(true);
  retry.invoke(c);retry.invoke(c);RawFreeformTaskBackend.delayed=false;RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());
  android.view.View.drain();check(p.configured==1&&RawFreeformTaskBackend.presents==1&&RawFreeformTaskBackend.resumes==1,"queued Retry failed to reuse the admitted task once");
+ // Repeated HOME visibility is not a new HOME admission after real input.
+ RawFreeformTaskBackend.reset();CompactStartupClient.next=CompactStartupClient.Snapshot.unknown();p=new NativeNavigationPanel();c=start(p);
+ c.cancelAutomaticColdStart();c.onHomeVisible();CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();android.view.View.drain();
+ check(RawFreeformTaskBackend.presents==0,"duplicate visibility erased genuine input yield");
+ c.onHomeVisible(true);android.view.View.drain();check(RawFreeformTaskBackend.presents==1,"explicit HOME did not rearm");c.destroy();
  // User interaction cancels an unfinished automatic operation; a late result cannot win.
  RawFreeformTaskBackend.reset();RawFreeformTaskBackend.delayed=true;p=new NativeNavigationPanel();c=start(p);
  c.cancelAutomaticColdStart();check(c.startupNavigationBusy(),"in-flight ownership discarded on yield");RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());
@@ -276,7 +281,7 @@ public static void main(String[] args)throws Exception{
  RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
  RawFreeformTaskBackend.fullscreenCode="SUCCESS";RawFreeformTaskBackend.holdFullscreen=true;c.openFullscreen(null);
  check(RawFreeformTaskBackend.held!=null,"fullscreen operation was not held");
- c.onHomeVisible();RawFreeformTaskBackend.held.onResult(NavigationHelperResult.parse(RawFreeformTaskBackend.good().raw.replace("windowingMode=5","windowingMode=1").replace("bounds=0,100,1100,700","bounds=0,0,0,0")));android.view.View.drain();
+ c.onHomeVisible(true);RawFreeformTaskBackend.held.onResult(NavigationHelperResult.parse(RawFreeformTaskBackend.good().raw.replace("windowingMode=5","windowingMode=1").replace("bounds=0,100,1100,700","bounds=0,0,0,0")));android.view.View.drain();
  check(RawFreeformTaskBackend.fullscreens==1&&c.startupNavigationReady(),"late fullscreen replayed after HOME");c.destroy();
  // Explicit OFF still allows discovery and adoption of a manually created task.
  RawFreeformTaskBackend.reset();RawFreeformTaskBackend.presents=1;CompactStartupClient.next=new CompactStartupClient.Snapshot(true,false,true,42);p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
