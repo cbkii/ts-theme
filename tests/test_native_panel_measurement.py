@@ -13,8 +13,8 @@ class NativePanelMeasurementTest(unittest.TestCase):
         if not shutil.which('javac'):
             self.skipTest('Java compiler unavailable')
         files = {
-            'android/text/TextUtils.java': 'package android.text;public class TextUtils {public enum TruncateAt {END}}',
-            'android/widget/TextView.java': 'package android.widget;public class TextView extends android.view.View{public TextView(android.app.Activity a){}public void setTextSize(int i){}public void setGravity(int i){}public void setMaxLines(int i){}public void setEllipsize(Object o){}public void setText(CharSequence c){}public void setTextColor(int i){}}',
+            'android/text/TextUtils.java': 'package android.text;public class TextUtils {public enum TruncateAt {END} public static boolean equals(CharSequence a,CharSequence b){return java.util.Objects.equals(a,b);}}',
+            'android/widget/TextView.java': 'package android.widget;public class TextView extends android.view.View{public TextView(android.app.Activity a){}public void setTextSize(int i){}public void setGravity(int i){}public void setMaxLines(int i){}public void setEllipsize(Object o){}public int textWrites;private CharSequence text="";public void setText(CharSequence c){text=c;textWrites++;}public CharSequence getText(){return text;}public void setTextColor(int i){}}',
             'android/annotation/SuppressLint.java': 'package android.annotation; public @interface SuppressLint {String[] value();}',
             'android/app/Activity.java': 'package android.app; public class Activity {public String getString(int id,Object... args){return String.format("%s · Tap to retry",args);}}',
             'android/content/res/ColorStateList.java': 'package android.content.res; public class ColorStateList {public static ColorStateList valueOf(int c){return new ColorStateList();}}',
@@ -31,8 +31,8 @@ public class View {
  public int getPaddingLeft(){return padding;}public int getPaddingTop(){return padding;}
  public int getPaddingRight(){return padding;}public int getPaddingBottom(){return padding;}
  public void setFocusable(boolean b){}public void setClickable(boolean b){}public void setBackgroundColor(int c){}
- public void setBackground(Object b){}public void setContentDescription(String s){}public void setOnClickListener(Click c){click=c;}
- public void setVisibility(int i){}public Object getLayoutParams(){return params;}public void setLayoutParams(Object p){params=p;}
+ public void setBackground(Object b){}public int descriptionWrites,visibilityWrites;private CharSequence description;private int visibility=VISIBLE;public void setContentDescription(CharSequence s){description=s;descriptionWrites++;}public CharSequence getContentDescription(){return description;}public void setOnClickListener(Click c){click=c;}
+ public void setVisibility(int i){visibility=i;visibilityWrites++;}public int getVisibility(){return visibility;}public Object getLayoutParams(){return params;}public void setLayoutParams(Object p){params=p;}
  public void measure(int x,int y){w=x&0x3fffffff;h=y&0x3fffffff;}
  public int getWidth(){return w;}public int getHeight(){return h;}public int getMeasuredWidth(){return w;}public int getMeasuredHeight(){return h;}
 }''',
@@ -58,7 +58,13 @@ public class MeasureTest {public static void main(String[] args)throws Exception
  var field=NativeNavigationPanel.class.getDeclaredField("openNavigation");field.setAccessible(true);
  var child=(android.view.View)field.get(panel);
  int[] compact={0},fullscreen={0};panel.setRecoveryActions(()->compact[0]++,()->fullscreen[0]++);
- panel.showStarting("Maps","loading");child.performClick();
+ panel.showStarting("Maps","loading");
+ var statusField=NativeNavigationPanel.class.getDeclaredField("status");statusField.setAccessible(true);
+ var status=(android.widget.TextView)statusField.get(panel);
+ int writes=status.textWrites,desc=child.descriptionWrites,vis=child.visibilityWrites;
+ for(int i=0;i<40;i++)panel.showStarting("Maps","loading");
+ if(status.textWrites!=writes||child.descriptionWrites!=desc||child.visibilityWrites!=vis)throw new AssertionError("unchanged panel writes");
+ child.performClick();
  panel.showFailure("failed",()->compact[0]++,()->fullscreen[0]++);child.performClick();
  panel.showConfigured("",()->fullscreen[0]++);child.performClick();
  if(compact[0]!=3||fullscreen[0]!=0)throw new AssertionError("map-panel recovery opened fullscreen");

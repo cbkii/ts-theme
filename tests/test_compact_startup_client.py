@@ -101,14 +101,17 @@ SystemClock.now=checkpoint+2499;schedule.invoke(d,CompactStartupClient.Snapshot.
 Thread.sleep(10);check(ContentResolver.observes.get()==3);
 // Genuine authenticated events remain observable after the periodic window expires.
 m=new Message();m.what=1;m.sendingUid=24000;Messenger.handler.handleMessage(m);
-var dpool=(java.util.concurrent.ThreadPoolExecutor)field.get(d);waitFor(()->dpool.getActiveCount()==0);Handler.until(checkpoint+3500);
-waitFor(()->ContentResolver.observes.get()==4);waitFor(()->dpool.getActiveCount()==0);Handler.until(checkpoint+3500);
+var dpool=(java.util.concurrent.ThreadPoolExecutor)field.get(d);
+// The executor can report idle before the auth worker starts. Pump the looper
+// until actual provider admission rather than relying on a one-shot idle check.
+pumpUntil(()->ContentResolver.observes.get()==4);waitFor(()->dpool.getActiveCount()==0);Handler.until(checkpoint+3500);
 // Root BACK requests require the current boot and authenticated sender.
 int[] returns={0};d.setHomeReturnCallback(task->{check(task==42);returns[0]++;});
 for(int n=0;n<3;n++){
  Message back=new Message();back.what=2;back.arg1=42;back.arg2=n==1?6:7;back.sendingUid=n==0?123:24000;
  int beforeAuth=CompactStartupPeer.auth.get();Messenger.handler.handleMessage(back);
- waitFor(()->CompactStartupPeer.auth.get()>beforeAuth);waitFor(()->dpool.getActiveCount()==0);Handler.until(checkpoint+3500);
+ waitFor(()->CompactStartupPeer.auth.get()>beforeAuth);waitFor(()->dpool.getActiveCount()==0);
+ if(n==2)pumpUntil(()->returns[0]==1);else Handler.until(checkpoint+3500);
  check(returns[0]==(n==2?1:0));
 }
 // The actual client must publish a finite terminal state, even with no more lifecycle events.
