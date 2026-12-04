@@ -161,6 +161,7 @@ class NavigationLifecycleTest(unittest.TestCase):
                 path.write_text(ANDROID.replace('app.organicmaps.incar', overrides.get('nav_package', 'app.organicmaps.incar')))
                 path.chmod(0o700)
             cold_policy = overrides.pop("cold_policy", "manual")
+            consent_seconds = overrides.pop("consent_seconds", 8)
             method = overrides.pop("method", "N1")
             transition = overrides.pop("transition", "intent")
             replays = overrides.pop("replays", 1)
@@ -193,8 +194,15 @@ class NavigationLifecycleTest(unittest.TestCase):
                 boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
                 (work / 'legacy' / (legacy_claim + '-0-app.organicmaps.incar-' + boot)).mkdir(parents=True)
             def invoke():
+                env = {**os.environ, 'ANDROID_STATE': str(state_path), 'TS18_METHOD': method,
+                       'TS18_TRANSITION': transition, 'TS18_COLD_POLICY': cold_policy}
+                if consent_seconds is not None:
+                    now = int(float(Path('/proc/uptime').read_text().split()[0]))
+                    env['TS18_CONSENT_UNTIL_S'] = str(now + consent_seconds)
+                else:
+                    env.pop('TS18_CONSENT_UNTIL_S', None)
                 return subprocess.run(['/bin/sh', str(script), *args], capture_output=True, text=True,
-                                        env={**os.environ, 'ANDROID_STATE': str(state_path), 'TS18_METHOD': method, 'TS18_TRANSITION': transition, 'TS18_COLD_POLICY': cold_policy}, timeout=12)
+                                      env=env, timeout=12)
             if parallel:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
                     results = list(pool.map(lambda _: invoke(), range(2)))
@@ -227,6 +235,21 @@ class NavigationLifecycleTest(unittest.TestCase):
         result, state = self.run_helper(args, cold_policy='deny')
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual(0, state['start_dispatches'])
+
+    def test_expired_or_missing_consent_refuses_cold_dispatch_without_journal(self):
+        args = ['present-native', '0', 'app.organicmaps.incar',
+                'app.organicmaps.incar/app.organicmaps.SplashActivity', '0', '141', '1131', '702', '0', '1']
+        for seconds in (0, None):
+            with self.subTest(seconds=seconds):
+                result, state = self.run_helper(args, nav_alive=False, focus=7,
+                                                cold_policy='automatic', consent_seconds=seconds)
+                self.assertIn('AUTOSTART_DISABLED_OR_UNAVAILABLE', result.stdout)
+                self.assertEqual(0, state['start_dispatches'])
+                self.assertEqual(0, state['claims_remaining'])
+                self.assertEqual(0, state['automatic_claims'])
+                result, state = self.run_helper(args, cold_policy='automatic', consent_seconds=seconds)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual(0, state['start_dispatches'])
 
     def test_automatic_claim_survives_ready_task_and_process_loss(self):
         args = ['present-native', '0', 'app.organicmaps.incar',

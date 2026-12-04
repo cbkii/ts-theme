@@ -3,7 +3,7 @@
 # archive bytes; never form a full duplicate tarball or use /tmp or /data/adb.
 MODDIR=${0%/*}; . "$MODDIR/lib.sh"
 ROOT=$1; SECOND=$2
-case "$ROOT" in /storage/emulated/0/Download/TS18-Validation-v3.6.0|/sdcard/Download/TS18-Validation-v3.6.0|/mnt/user/0/primary/Download/TS18-Validation-v3.6.0) ;; *) echo 'BLOCKED: non-allowlisted Download root'; exit 2;; esac
+case "$ROOT" in /storage/emulated/0/Download/TS18-Validation-v3.7.0|/sdcard/Download/TS18-Validation-v3.7.0|/mnt/user/0/primary/Download/TS18-Validation-v3.7.0) ;; *) echo 'BLOCKED: non-allowlisted Download root'; exit 2;; esac
 [ -d "$ROOT" ] && [ ! -L "$ROOT" ] || exit 2
 FIRST=$(b cat "$ROOT/.campaign-first" 2>/dev/null)
 # The committed counter identifies boot3; boot2 is read from retained sealed folder.
@@ -35,7 +35,7 @@ root_kb=$(b du -sk "$ROOT" 2>/dev/null | b awk '{print $1+0}')
 [ $((root_kb*1024)) -le 110000000 ] || { echo 'BLOCKED: other existing Download output makes 220MB total impossible without deleting user files'; exit 5; }
 HANDOFF="EXECUTION_HANDOFF-$SECOND.md"
 {
-  echo '# TS18 TESTING physical validation three-run evidence bundle (v3.6.0)'
+  echo '# TS18 TESTING physical validation three-run evidence bundle (v3.7.0)'
   echo 'Combined tar.gz split into ordered, byte-limited parts (not separate gzip files).'
   echo 'Each run was sealed and SHA-256 verified before bundling.'
   echo 'Reassemble with host-tools/reassemble_parts.py or concatenate in numeric part order.'
@@ -51,7 +51,7 @@ HANDOFF="EXECUTION_HANDOFF-$SECOND.md"
   done
 } > "$ROOT/$HANDOFF"
 cd "$ROOT" || exit 3
-PREFIX="TS18-Validation-v3.6.0-$SECOND.tar.gz.part-"
+PREFIX="TS18-Validation-v3.7.0-$SECOND.tar.gz.part-"
 TEMP=".building-$SECOND.part-"
 TAR_RC=".building-$SECOND.tar-rc"
 GZIP_RC=".building-$SECOND.gzip-rc"

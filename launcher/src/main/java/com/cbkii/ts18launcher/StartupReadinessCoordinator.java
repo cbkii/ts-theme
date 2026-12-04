@@ -20,6 +20,13 @@ final class StartupReadinessCoordinator {
         boolean busy();
         void reconcile();
         default void deferAutomaticPresentation(boolean defer) { }
+        default boolean acquirePresentationLease(Object owner) {
+            deferAutomaticPresentation(true); return true;
+        }
+        default void releasePresentationLease(Object owner, boolean changedTaskPresentation) {
+            if (changedTaskPresentation) restorePresentationAfterStaging();
+            deferAutomaticPresentation(false);
+        }
         default int taskId() { return -1; }
         default void refreshEvidence() { }
         default void watchEvidence() { refreshEvidence(); }
@@ -51,7 +58,7 @@ final class StartupReadinessCoordinator {
     private NavigationHook navigation;
     private LoaderUi loaderUi;
     private long epoch;
-    private boolean homeResumed, yielded, destroyed;
+    private boolean homeResumed, yielded, destroyed, internalHomePause;
     private final java.util.Map<MediaSourceKey, String> configured = new java.util.EnumMap<>(MediaSourceKey.class);
     private final java.util.Map<MediaSourceKey, MediaSourceState> readySessions = new java.util.EnumMap<>(MediaSourceKey.class);
     private final java.util.Map<MediaSourceKey, Runnable> recovery = new java.util.EnumMap<>(MediaSourceKey.class);
@@ -80,7 +87,9 @@ final class StartupReadinessCoordinator {
         boolean waking = screenOff && (trigger == Trigger.HOME_RESUME || trigger == Trigger.SCREEN_ON
                 || trigger == Trigger.ACC_ON);
         if (trigger == Trigger.HOME_RESUME || trigger == Trigger.SCREEN_ON || trigger == Trigger.ACC_ON) {
-            yielded = false;
+            // A media-owned pause/resume is not a new operator HOME epoch.
+            // Preserve an actual input/external-navigation yield until the lease settles.
+            if (waking) yielded = false;
             if (screenOff) {
                 screenOff = false;
                 for (MediaSourceKey key : MediaSourceKey.values()) policy.configurationChanged(source(key));
@@ -139,7 +148,7 @@ final class StartupReadinessCoordinator {
         if (ready(state)) {
             readySessions.put(key, state);
             cancelRecovery(key);
-            policy.observedReady(source(key), now);
+            recordObservedReady(key, now);
             if (state.playing()) policy.active(source(key), now);
             return;
         }
@@ -156,7 +165,7 @@ final class StartupReadinessCoordinator {
             recovery.remove(key);
             if (destroyed || screenOff || policy.record(source(key)).generation != generation) return;
             MediaSourceState latest = Ts18LauncherApplication.mediaFacade(context).state(key);
-            if (ready(latest)) { policy.observedReady(source(key), SystemClock.elapsedRealtime()); return; }
+            if (ready(latest)) { recordObservedReady(key, SystemClock.elapsedRealtime()); return; }
             policy.fail(source(key), generation, "readiness not observed", SystemClock.elapsedRealtime());
             // At most three attempts in this session. Later wake/config/source recovery rearms it.
             if (policy.record(source(key)).attempts < StartupReadinessPolicy.MAX_ATTEMPTS_PER_BOOT) {
@@ -195,7 +204,7 @@ final class StartupReadinessCoordinator {
             if (state != null && ready(latest)) {
                 readySessions.put(state.key, latest);
                 cancelRecovery(state.key);
-                policy.observedReady(source(state.key), SystemClock.elapsedRealtime());
+                recordObservedReady(state.key, SystemClock.elapsedRealtime());
             } else if (state != null && !retainsReadiness(latest)
                     && (latest.availability == MediaSourceState.Availability.SOURCE_LOST
                     || policy.record(source(state.key)).state == State.READY
@@ -205,6 +214,16 @@ final class StartupReadinessCoordinator {
             }
             tryAutomaticMusicRecovery();
         });
+    }
+
+    private void recordObservedReady(MediaSourceKey key, long now) {
+        StartupReadinessPolicy.Record prior = policy.record(source(key));
+        boolean late = prior.state == State.UNCERTAIN && prior.method == Method.ACTIVITY_BOOTSTRAP;
+        long previousCompletion = prior.finishedMs;
+        if (policy.observedReady(source(key), now) && late)
+            MediaEventTrace.record("startup", "late-source-ready",
+                    key + " generation=" + prior.generation + " afterCompletionMs="
+                    + Math.max(0L, now - previousCompletion) + " transportAuthority=none");
     }
 
     private void cancelRecovery(MediaSourceKey key) {
@@ -248,8 +267,8 @@ final class StartupReadinessCoordinator {
                 || !AuxioPreparationContract.supported(context)) return;
         automaticMusicAttempted = true;
         cancelRecovery(MediaSourceKey.MUSIC);
-        int generation = policy.record(Source.MUSIC).generation;
-        policy.changeMethod(Source.MUSIC, Method.ACTIVITY_BOOTSTRAP);
+        int generation = policy.beginAlternate(Source.MUSIC, SystemClock.elapsedRealtime());
+        if (generation < 0) return;
         MaskedSourcePreparation transaction = new MaskedSourcePreparation(home, loaderUi, navigation,
                 () -> staging = null);
         staging = transaction;
@@ -259,9 +278,16 @@ final class StartupReadinessCoordinator {
             if (destroyed) return;
             long now = SystemClock.elapsedRealtime();
             if (ready) policy.ready(Source.MUSIC, generation, now);
-            else if (transaction.launchAdmittedOrUncertain())
+            else if (transaction.launchAdmittedOrUncertain()) {
                 policy.uncertain(Source.MUSIC, generation, "Activity admitted; readiness not observed", now);
-            else policy.block(Source.MUSIC, generation, "Prepare-only Activity admission blocked", now);
+                // A committed session may already be visible when the staging receipt
+                // expires. Adopt only the current configured source, without Play or
+                // reopening the expired operator window.
+                MediaSourceState latest = Ts18LauncherApplication.mediaFacade(context).state(MediaSourceKey.MUSIC);
+                if (!screenOff && policy.record(Source.MUSIC).generation == generation
+                        && identity.equals(latest.packageName + ":" + latest.engine) && ready(latest))
+                    recordObservedReady(MediaSourceKey.MUSIC, now);
+            } else policy.block(Source.MUSIC, generation, "Prepare-only Activity admission blocked", now);
         });
     }
 
@@ -284,12 +310,18 @@ final class StartupReadinessCoordinator {
     void attachNavigationHook(NavigationHook hook) { navigation = hook; }
     void detachNavigationHook(NavigationHook hook) { if (navigation == hook) navigation = null; }
     void onHomeResumed(Activity activity) {
+        boolean newHomeResume = !homeResumed || homeHost.get() != activity;
         homeHost = new java.lang.ref.WeakReference<>(activity);
+        if (newHomeResume && staging == null && !internalHomePause) yielded = false;
+        internalHomePause = false;
         homeResumed = true;
         if (initialAdmission != null) { main.removeCallbacks(initialAdmission); initialAdmission = null; }
         onTrigger(Trigger.HOME_RESUME);
     }
-    void onHomePaused() { homeResumed = false; }
+    void onHomePaused() {
+        internalHomePause = staging != null;
+        homeResumed = false;
+    }
     void onHomeFocusChanged() { }
     void onScreenOff() {
         yielded = true; screenOff = true;
@@ -298,9 +330,12 @@ final class StartupReadinessCoordinator {
         if (staging != null) staging.cancel();
     }
     void noteUserInteraction() {
-        // The user is interacting with HOME: an automatic Maps transaction must not take focus.
+        // Only actual input dispatch or an explicit UI action reaches this method.
         yielded = true;
         if (navigation != null) navigation.cancelAutomaticColdStart();
+        // Do not cancel the existing service-only transaction on ACTION_DOWN;
+        // the click may join it. Suspend only an unadmitted passive launch.
+        if (staging != null) staging.noteOperatorInput();
         StartupTimeline.mark("home.first_input");
     }
     void noteExternalNavigation() {

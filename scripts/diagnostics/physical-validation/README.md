@@ -3,7 +3,7 @@
 Read [START-HERE.md](START-HERE.md) for the complete phased procedure. Normal capture is unattended. Source builds require a final immutable APK selection; unpinned identities cannot pass qualification.
 
 Advanced optional capture reduction: put the single data line `CAPTURE_MODE=logs_only` in
-`Download/TS18-Validation-v3.6.0/CAPTURE_MODE.conf` before the next run to omit video.
+`Download/TS18-Validation-v3.7.0/CAPTURE_MODE.conf` before the next run to omit video.
 Delete that optional configuration file to restore validation recordings. It is parsed as data,
 never sourced or executed. Do not use logs-only mode for a map-pixel or metadata-onset test.
 

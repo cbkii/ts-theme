@@ -21,7 +21,7 @@ def invoke_bundle(base, first='aabb-0011', second='eeff-0033'):
     lib=(ROOT/'lib.sh').read_text().replace('BB=/data/adb/magisk/busybox','BB='+HOST_BB)
     (mod/'lib.sh').write_text(lib)
     script=(ROOT/'bundle.sh').read_text()
-    old='case "$ROOT" in /storage/emulated/0/Download/TS18-Validation-v3.6.0|/sdcard/Download/TS18-Validation-v3.6.0|/mnt/user/0/primary/Download/TS18-Validation-v3.6.0) ;; *) echo \'BLOCKED: non-allowlisted Download root\'; exit 2;; esac'
+    old='case "$ROOT" in /storage/emulated/0/Download/TS18-Validation-v3.7.0|/sdcard/Download/TS18-Validation-v3.7.0|/mnt/user/0/primary/Download/TS18-Validation-v3.7.0) ;; *) echo \'BLOCKED: non-allowlisted Download root\'; exit 2;; esac'
     assert old in script
     script=script.replace(old, f'case "$ROOT" in {str(base / "download")}) ;; *) echo BLOCKED; exit 2;; esac')
     (mod/'bundle.sh').write_text(script)
@@ -121,7 +121,7 @@ class Tests(unittest.TestCase):
         self.assertIn('PROFILE=2',collector)
         self.assertIn('focus) set --', (ROOT/'stream.sh').read_text())
         self.assertIn('TS18Startup:V', (ROOT/'stream.sh').read_text())
-        self.assertIn('TS18-Validation-v3.6.0/boot-*', (ROOT/'ai-summary.sh').read_text())
+        self.assertIn('TS18-Validation-v3.7.0/boot-*', (ROOT/'ai-summary.sh').read_text())
 
     def test_ai_index_fixture(self):
         with tempfile.TemporaryDirectory() as td:
@@ -132,7 +132,7 @@ class Tests(unittest.TestCase):
             mod=base/'mod'; mod.mkdir()
             (mod/'lib.sh').write_text((ROOT/'lib.sh').read_text().replace('BB=/data/adb/magisk/busybox','BB='+HOST_BB))
             script=(ROOT/'ai-summary.sh').read_text()
-            begin='case "$OUT" in\n  /storage/emulated/0/Download/TS18-Validation-v3.6.0/boot-*|/sdcard/Download/TS18-Validation-v3.6.0/boot-*|/mnt/user/0/primary/Download/TS18-Validation-v3.6.0/boot-*) ;;\n  *) exit 2;;\nesac'
+            begin='case "$OUT" in\n  /storage/emulated/0/Download/TS18-Validation-v3.7.0/boot-*|/sdcard/Download/TS18-Validation-v3.7.0/boot-*|/mnt/user/0/primary/Download/TS18-Validation-v3.7.0/boot-*) ;;\n  *) exit 2;;\nesac'
             self.assertIn(begin,script)
             script=script.replace(begin, f'case "$OUT" in {run}) ;; *) exit 2;; esac')
             (mod/'ai-summary.sh').write_text(script)

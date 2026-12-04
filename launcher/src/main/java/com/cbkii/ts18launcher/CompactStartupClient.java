@@ -15,28 +15,78 @@ import java.util.concurrent.TimeUnit;
 final class CompactStartupClient {
     private static final Uri URI = Uri.parse("content://app.organicmaps.incar.compact.startup/status");
     static final class Snapshot {
+        // A cold preference receipt can authorise acquisition, but is never live
+        // provider, task or renderer evidence. Keep compatible for V1 cadence/tests.
         final boolean compatible, enabled, rendererReady, acquisitionEnded, consentOnly;
+        final boolean consentKnown, providerAvailable;
         final int task;
         final int width, height;
+        final int pid, activityInstance;
+        final long sampledAt, presentationGeneration;
+        final boolean presentationRequired, presented;
         Snapshot(boolean compatible, boolean enabled, boolean ready, int task) {
             this(compatible, enabled, ready, task, -1, -1);
         }
         Snapshot(boolean compatible, boolean enabled, boolean ready, int task, int width, int height) {
-            this(compatible, enabled, ready, task, width, height, false, false);
+            this(compatible, enabled, ready, task, width, height, -1, -1, -1L, false, false, -1L);
+        }
+        Snapshot(boolean compatible, boolean enabled, boolean ready, int task, int width, int height,
+                int pid, int activityInstance, long sampledAt, boolean required, boolean presented, long generation) {
+            this(compatible, enabled, ready, task, width, height, false, false, compatible,
+                    pid, activityInstance, sampledAt, required, presented, generation);
         }
         private Snapshot(boolean compatible, boolean enabled, boolean ready, int task, int width, int height,
-                boolean ended, boolean consentOnly) {
+                boolean ended, boolean consentOnly, boolean known, int pid, int activityInstance, long sampledAt,
+                boolean required, boolean presented, long generation) {
             this.compatible = compatible; this.enabled = enabled; rendererReady = ready; this.task = task;
             this.width = width; this.height = height; this.acquisitionEnded = ended; this.consentOnly = consentOnly;
+            consentKnown = known;
+            providerAvailable = compatible && !consentOnly;
+            this.pid = pid; this.activityInstance = activityInstance; this.sampledAt = sampledAt;
+            presentationRequired = required; this.presented = presented; presentationGeneration = generation;
         }
         boolean surfaceMatches(int width, int height) {
             // Maps reports its content area, excluding any task caption/insets. A stale
             // fullscreen surface must not qualify a newly compacted task.
-            return rendererReady && this.width > 0 && this.height > 0
-                    && this.width <= width && this.height <= height;
+            return providerAvailable && rendererReady && this.width > 0 && this.height > 0
+                    && this.width <= width && this.height <= height
+                    && (!presentationRequired || presented && presentationGeneration >= 0);
         }
-        Snapshot ended() { return new Snapshot(compatible, enabled, rendererReady, task, width, height, true, consentOnly); }
-        static Snapshot consent(boolean enabled) { return new Snapshot(true, enabled, false, -1, -1, -1, false, true); }
+
+        long automaticExpiry() {
+            return consentKnown && enabled && !acquisitionEnded && sampledAt >= 0L
+                    ? sampledAt + 8000L : -1L;
+        }
+        boolean allowsAutomatic(long now) { return sampledAt <= now && now < automaticExpiry(); }
+
+        boolean sameHost(Snapshot other) {
+            return other != null && pid > 0 && other.pid == pid
+                    && activityInstance != -1 && other.activityInstance == activityInstance;
+        }
+
+        /** A query sampled before the verified task mutation is not evidence of its result.
+         * For a known resize, a previously presented generation from the same renderer
+         * host must not qualify the new surface. Legacy V1 still supplies elapsed_ms. */
+        boolean freshFor(Snapshot before, long notBefore, boolean resized) {
+            if (notBefore >= 0 && sampledAt < notBefore) return false;
+            if (before == null || !resized || before.task != task
+                    || !before.presentationRequired || before.presentationGeneration < 0) return true;
+            // An established extended peer cannot silently downgrade its proof.
+            if (!presentationRequired || presentationGeneration < 0 || pid <= 0 || activityInstance == -1) return false;
+            return !sameHost(before) || presentationGeneration > before.presentationGeneration;
+        }
+        Snapshot withoutConsent() {
+            // Retain the last live observation independently of launch consent.
+            // A cold-only receipt has no live observation to preserve.
+            return providerAvailable
+                    ? new Snapshot(compatible, enabled, rendererReady, task, width, height, acquisitionEnded, false, false,
+                        pid, activityInstance, sampledAt, presentationRequired, presented, presentationGeneration)
+                    : unknown();
+        }
+        Snapshot ended() { return new Snapshot(compatible, enabled, rendererReady, task, width, height, true, consentOnly, consentKnown,
+                pid, activityInstance, sampledAt, presentationRequired, presented, presentationGeneration); }
+        static Snapshot consent(boolean enabled) { return new Snapshot(true, enabled, false, -1, -1, -1, false, true, true,
+                -1, -1, SystemClock.elapsedRealtime(), false, false, -1L); }
         static Snapshot unknown() { return new Snapshot(false, false, false, -1); }
     }
     private final Context context;
@@ -45,11 +95,19 @@ final class CompactStartupClient {
             0, 2, 15L, TimeUnit.SECONDS, new java.util.concurrent.SynchronousQueue<>(), r -> {
                 Thread t = new Thread(r, "compact-startup-query"); t.setDaemon(true); return t;
             });
+    // A stuck provider Binder call cannot consume the independent cold-consent
+    // budget or saturate its executor. No queued root work and no unbounded workers.
+    private final ExecutorService coldWorker = new java.util.concurrent.ThreadPoolExecutor(
+            0, 1, 15L, TimeUnit.SECONDS, new java.util.concurrent.SynchronousQueue<>(), r -> {
+                Thread t = new Thread(r, "compact-startup-consent"); t.setDaemon(true); return t;
+            });
     private final java.util.function.Consumer<Snapshot> callback;
     private final android.os.Messenger messenger;
     private java.util.function.IntConsumer homeReturn = task -> { };
     void setHomeReturnCallback(java.util.function.IntConsumer callback) { homeReturn = callback; }
     private boolean busy, closed, dirty, suspended;
+    private boolean providerPending, peerInvalidated;
+    private Boolean lastAuthenticatedConsent;
     /**
      * UID whose last notification was authenticated. A repeat notification from it only schedules
      * the single-flight refresh, which re-authenticates the peer and provider before reading, so
@@ -100,16 +158,24 @@ final class CompactStartupClient {
 
     private void refreshFromPeer(int uid) {
         if (closed) return;
-        if (uid >= 0 && uid == trustedPeerUid) { refresh(); return; }
+        if (uid >= 0 && uid == trustedPeerUid) { peerChanged(); return; }
         try {
             worker.execute(() -> {
                 boolean trusted = CompactStartupPeer.trusted(context, uid);
                 trustedPeerUid = trusted ? uid : -1;
-                if (trusted) main.post(() -> { if (!closed) refresh(); });
+                if (trusted) main.post(() -> { if (!closed) peerChanged(); });
             });
         } catch (java.util.concurrent.RejectedExecutionException full) {
             MediaEventTrace.record("compact-startup", "peer-auth-saturated");
         }
+    }
+
+    private void peerChanged() {
+        // Invalidate a cold receipt that raced a newly serving peer or changed
+        // preference. An authenticated notification is not itself an ON/OFF answer.
+        if (busy) peerInvalidated = true;
+        if (lastSnapshot.consentKnown) publish(lastSnapshot.withoutConsent());
+        refresh();
     }
 
     static boolean automaticAllowed(Context context) {
@@ -124,32 +190,34 @@ final class CompactStartupClient {
         } catch (RuntimeException unavailable) { return false; }
     }
 
-    void watch() {
+    void watch() { watch(false); }
+    void watch(boolean newAdmission) {
         if (closed) return;
+        boolean wasSuspended = suspended;
         suspended = false;
-        // Coalesce overlapping HOME/boot/unlock edges without moving the deadline.
-        if (SystemClock.elapsedRealtime() >= until) {
-            until = SystemClock.elapsedRealtime() + 45000L;
+        long now = SystemClock.elapsedRealtime();
+        // Visibility/readiness refreshes cannot renew an expired acquisition window.
+        if (until == 0L || newAdmission && now >= until) {
+            until = now + 45000L;
             failures = 0;
-        }
-        refresh();
+            refresh();
+        } else if ((newAdmission || wasSuspended) && now < until) refresh();
     }
     void refresh() {
         if (closed) return;
         if (busy) { dirty = true; return; }
         dirty = false;
+        peerInvalidated = false;
         busy = true;
+        providerPending = true;
         int token = ++request;
         CancellationSignal signal = new CancellationSignal(); cancel = signal;
         Runnable timeout = () -> {
-            if (!closed && busy && request == token) {
-                // Invalidate late evidence and release the request slot. At most two Binder
-                // workers can remain stuck; saturation fails closed without an unbounded queue.
-                request++; busy = false;
+            if (!closed && busy && request == token && providerPending) {
                 MediaEventTrace.record("compact-startup", "query-unavailable", "phase=binder reason=PROBE_TIMEOUT");
-                publish(Snapshot.unknown());
+                // Drop the provider phase, not the independent cold preference read.
                 workerCancel(signal);
-                scheduleNext(Snapshot.unknown());
+                finishProvider(token, Snapshot.unknown());
             }
         };
         main.postDelayed(timeout, 2000L);
@@ -195,35 +263,82 @@ final class CompactStartupClient {
                                     + " resumed=" + number(c, "resumed") + " renderer=" + number(c, "renderer_ready")
                                     + " at=" + SystemClock.elapsedRealtime());
                             result = new Snapshot(true, number(c, "enabled") == 1,
-                                    number(c, "renderer_ready") == 1, number(c, "task"), number(c, "width"), number(c, "height"));
+                                    number(c, "renderer_ready") == 1, number(c, "task"), number(c, "width"), number(c, "height"),
+                                    number(c, "pid"), optionalInt(c, "activity_instance"), c.getLong(c.getColumnIndexOrThrow("elapsed_ms")),
+                                    optionalInt(c, "presentation_required") == 1, optionalInt(c, "presented") == 1,
+                                    optionalLong(c, "presentation_generation"));
                         }
                     }
                 }
             } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException unavailable) {
                 traceFailure(phase, unavailable);
             }
-            if (!result.compatible && !signal.isCanceled() && automaticAllowed(context)) {
-                Boolean consent = CompactStartupConsent.read(context);
-                if (consent != null) result = Snapshot.consent(consent);
-            }
-            // Only a serving peer ends a failure episode; a consent-only answer repeats it.
-            if (result.compatible && !result.consentOnly) lastQueryFailure = "";
             final Snapshot snapshot = signal.isCanceled() ? Snapshot.unknown() : result;
             main.post(() -> {
                 main.removeCallbacks(timeout);
-                if (closed || request != token) return;
-                busy = false;
-                publish(snapshot);
-                scheduleNext(snapshot);
+                finishProvider(token, snapshot);
             });
         }); } catch (java.util.concurrent.RejectedExecutionException full) {
-            main.removeCallbacks(timeout); busy = false;
-            publish(Snapshot.unknown());
-            scheduleNext(Snapshot.unknown());
+            main.removeCallbacks(timeout);
+            finishProvider(token, Snapshot.unknown());
         }
     }
+
+    private void finishProvider(int token, Snapshot snapshot) {
+        if (closed || !busy || request != token || !providerPending) return;
+        providerPending = false;
+        if (snapshot.providerAvailable) {
+            lastQueryFailure = "";
+            finishRead(token, peerInvalidated ? snapshot.withoutConsent() : snapshot);
+            return;
+        }
+        // Until a fresh independently authenticated receipt is accepted, no new
+        // cold launch is authorised. A prior ON is diagnostic history only.
+        if (lastSnapshot.consentKnown || lastSnapshot.rendererReady)
+            publish(Snapshot.unknown());
+        if (peerInvalidated || SystemClock.elapsedRealtime() >= until) {
+            finishRead(token, Snapshot.unknown());
+            return;
+        }
+        Runnable timeout = () -> {
+            if (!closed && busy && request == token) {
+                MediaEventTrace.record("compact-startup", "cold-consent-unavailable", "phase=consent reason=PROBE_TIMEOUT");
+                finishRead(token, Snapshot.unknown());
+            }
+        };
+        main.postDelayed(timeout, Math.min(1500L, until - SystemClock.elapsedRealtime()));
+        try {
+            coldWorker.execute(() -> {
+                Boolean consent = automaticAllowed(context) ? CompactStartupConsent.read(context) : null;
+                main.post(() -> {
+                    main.removeCallbacks(timeout);
+                    if (closed || !busy || request != token) return;
+                    finishRead(token, consent != null && !peerInvalidated && SystemClock.elapsedRealtime() < until
+                            ? Snapshot.consent(consent) : Snapshot.unknown());
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException full) {
+            main.removeCallbacks(timeout);
+            finishRead(token, Snapshot.unknown());
+        }
+    }
+
+    private void finishRead(int token, Snapshot snapshot) {
+        if (closed || !busy || request != token) return;
+        busy = false;
+        publish(snapshot);
+        scheduleNext(snapshot);
+    }
+
     private void publish(Snapshot snapshot) {
+        if (snapshot.consentKnown) lastAuthenticatedConsent = snapshot.enabled;
         lastSnapshot = SystemClock.elapsedRealtime() >= until ? snapshot.ended() : snapshot;
+        MediaEventTrace.record("compact-startup", "accepted-evidence",
+                "request=" + request + " consent=" + (snapshot.consentKnown ? (snapshot.enabled ? "ON" : "OFF") : "UNKNOWN")
+                + " lastAuthenticated=" + lastAuthenticatedConsent + " provider=" + snapshot.providerAvailable
+                + " task=" + snapshot.task + " renderer=" + snapshot.rendererReady
+                + " pid=" + snapshot.pid + " activity=" + snapshot.activityInstance
+                + " generation=" + snapshot.presentationGeneration + " sampledAt=" + snapshot.sampledAt);
         callback.accept(lastSnapshot);
     }
     private void scheduleNext(Snapshot snapshot) {
@@ -234,7 +349,7 @@ final class CompactStartupClient {
         long delay = CompactStartupPollPolicy.delayMs(snapshot.compatible, snapshot.consentOnly, snapshot.rendererReady, failures);
         // The time limit bounds automatic polling. Authenticated lifecycle/preference
         // invalidations remain live after it so disabling startup or losing a surface is seen.
-        if (dirty) main.post(this::refresh);
+        if (dirty && !suspended) main.post(this::refresh);
         else if (!suspended && delay >= 0L && SystemClock.elapsedRealtime() < until)
             main.postDelayed(poll, Math.min(until - SystemClock.elapsedRealtime(), delay));
     }
@@ -252,6 +367,12 @@ final class CompactStartupClient {
         Thread thread = new Thread(signal::cancel, "compact-query-cancel"); thread.setDaemon(true); thread.start();
     }
     private static int number(Cursor c, String key) { return c.getInt(c.getColumnIndexOrThrow(key)); }
+    private static int optionalInt(Cursor c, String key) {
+        int column = c.getColumnIndex(key); return column < 0 ? -1 : c.getInt(column);
+    }
+    private static long optionalLong(Cursor c, String key) {
+        int column = c.getColumnIndex(key); return column < 0 ? -1L : c.getLong(column);
+    }
     private void traceFailure(String phase, Exception error) {
         String reason = error.getMessage();
         if (reason == null || !reason.matches("AUTH_MISMATCH|PROTOCOL_MISMATCH|BOOT_UNAVAILABLE|BOOT_MISMATCH|USER_LOCKED|OBSERVER_REQUIRED"))
@@ -280,5 +401,6 @@ final class CompactStartupClient {
             MediaEventTrace.record("compact-startup", "unsubscribe-saturated");
         }
         worker.shutdown();
+        coldWorker.shutdown();
     }
 }

@@ -19,6 +19,22 @@ def fixture(base):
 
 
 class CaptureRepairTests(unittest.TestCase):
+    def test_capture_reports_cap_separately_from_producer_status(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            mod = fixture(base)
+            run = base / 'run'
+            run.mkdir()
+            result = subprocess.run(
+                ['bash', '-c', '. "$1"; OUT="$2"; capture "$OUT/short" 2 64 printf abc; capture "$OUT/long" 2 64 head -c 128 /dev/zero',
+                 'host', str(mod/'lib.sh'), str(run)],
+                capture_output=True, text=True, timeout=8)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('payload_bytes=3', (run/'short.meta').read_text())
+            self.assertIn('cap_state=BELOW_CAP', (run/'short.meta').read_text())
+            self.assertIn('payload_bytes=64', (run/'long.meta').read_text())
+            self.assertIn('cap_state=CAP_REACHED_OR_EXACT', (run/'long.meta').read_text())
+
     def test_byte_limit_uses_actual_shell_units(self):
         with tempfile.TemporaryDirectory() as td:
             mod = fixture(Path(td))

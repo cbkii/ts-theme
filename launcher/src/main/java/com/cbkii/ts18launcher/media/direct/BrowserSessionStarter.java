@@ -47,6 +47,7 @@ final class BrowserSessionStarter implements DirectSourceEngine.Starter {
         default boolean passiveSafe(String packageName) { return true; }
         /** False before the user's credential storage is unlocked; ordinary sources cannot start. */
         default boolean userUnlocked() { return true; }
+        default String callerEvidence() { return "caller=unknown"; }
         Connection connect(ComponentName service, ConnectionCallbacks callbacks);
     }
 
@@ -132,7 +133,10 @@ final class BrowserSessionStarter implements DirectSourceEngine.Starter {
 
     private void begin(String packageName, Set<Object> owners) {
         ComponentName service = connector.resolve(packageName);
-        if (service == null) { events.onStartFailed(packageName, "has no single background media service"); return; }
+        if (service == null) {
+            events.onStartDiagnostic(packageName, "outcome=failed phase=resolution reason=no-single-eligible-service");
+            events.onStartFailed(packageName, "has no single background media service"); return;
+        }
         if (!connector.userUnlocked()) {
             // Neither the launcher nor an ordinary player is direct-boot aware: a bind now is
             // refused by the platform. Report the real blocker; USER_UNLOCKED re-admits it.
@@ -144,6 +148,8 @@ final class BrowserSessionStarter implements DirectSourceEngine.Starter {
         attempt.startedMs = clock.getAsLong();
         attempt.owners.addAll(owners);
         attempts.put(packageName, attempt);
+        events.onStartDiagnostic(packageName, "phase=connect-request attempt=" + attempt.id
+                + " component=" + service.flattenToString() + " " + connector.callerEvidence());
         try {
             Connection connected = connector.connect(service, new ConnectionCallbacks() {
                 @Override public void onConnected(String sessionPackage, DirectSessionRegistry.Session session) {
@@ -156,6 +162,7 @@ final class BrowserSessionStarter implements DirectSourceEngine.Starter {
                     if (!current(packageName, attempt)) return;
                     long elapsed = Math.max(0L, clock.getAsLong() - attempt.startedMs);
                     events.onStartDiagnostic(packageName, "outcome=failed elapsedMs=" + elapsed
+                            + " phase=connection-callback attempt=" + attempt.id
                             + " class=unknown-bind-or-root component=" + service.flattenToString()
                             + " unlocked=" + connector.userUnlocked());
                     end(packageName, attempt, "media service connection failed");
@@ -166,7 +173,11 @@ final class BrowserSessionStarter implements DirectSourceEngine.Starter {
             if (current(packageName, attempt)) attempt.connection = connected;
             else if (connected != null) connected.disconnect();
         } catch (RuntimeException refused) {
-            if (current(packageName, attempt)) end(packageName, attempt, "could not be reached");
+            if (current(packageName, attempt)) {
+                events.onStartDiagnostic(packageName, "outcome=failed phase=connect-exception attempt="
+                        + attempt.id + " type=" + refused.getClass().getSimpleName());
+                end(packageName, attempt, "could not be reached");
+            }
         }
     }
 
@@ -180,7 +191,7 @@ final class BrowserSessionStarter implements DirectSourceEngine.Starter {
             return;
         }
         attempt.token = session.token();
-        events.onStartDiagnostic(packageName, "outcome=connected elapsedMs="
+        events.onStartDiagnostic(packageName, "outcome=connected phase=session-token attempt=" + attempt.id + " elapsedMs="
                 + Math.max(0L, clock.getAsLong() - attempt.startedMs));
         events.onSessionOffered(packageName, session);
     }
@@ -220,6 +231,10 @@ final class BrowserSessionStarter implements DirectSourceEngine.Starter {
             // NavRadio service creation may select the hardware source: user demand only.
             return !"com.navimods.radio".equals(packageName)
                     && userUnlocked() && resolve(packageName) != null;
+        }
+
+        @Override public String callerEvidence() {
+            return "callerUid=" + android.os.Process.myUid() + " callerPid=" + android.os.Process.myPid();
         }
 
         @Override public boolean userUnlocked() {

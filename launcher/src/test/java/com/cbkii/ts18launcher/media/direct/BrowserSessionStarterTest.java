@@ -43,6 +43,7 @@ public class BrowserSessionStarterTest {
     private final Map<String, ComponentName> services = new HashMap<>();
     private final List<Link> links = new ArrayList<>();
     private final List<String> events = new ArrayList<>();
+    private final List<String> diagnostics = new ArrayList<>();
     private BrowserSessionStarter starter;
     private boolean refuseConnect;
 
@@ -63,6 +64,7 @@ public class BrowserSessionStarterTest {
             }
             @Override public void onSessionWithdrawn(String packageName, Object token) { events.add("withdrawn " + token); }
             @Override public void onStartFailed(String packageName, String reason) { events.add("failed " + reason); }
+            @Override public void onStartDiagnostic(String packageName, String detail) { diagnostics.add(detail); }
         });
     }
 
@@ -135,6 +137,8 @@ public class BrowserSessionStarterTest {
         rejected.callbacks.onFailed();
         assertTrue(rejected.disconnected);
         assertEquals(Arrays.asList("failed media service connection failed"), events);
+        assertTrue(diagnostics.stream().anyMatch(line -> line.contains("phase=connection-callback")
+                && line.contains("unknown-bind-or-root")));
 
         starter.start(MUSIC, AUXIO);
         Link live = last();
@@ -150,6 +154,8 @@ public class BrowserSessionStarterTest {
         starter.start(MUSIC, AUXIO);
         assertEquals(Arrays.asList("failed could not be reached"), events);
         assertEquals(0, starter.attemptCount());
+        assertTrue(diagnostics.stream().anyMatch(line -> line.contains("phase=connect-exception")
+                && line.contains("type=SecurityException")));
     }
 
     @Test public void sessionOwnedByAnotherPackageIsRefused() {

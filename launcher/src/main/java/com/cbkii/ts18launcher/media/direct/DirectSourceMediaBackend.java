@@ -103,6 +103,7 @@ public final class DirectSourceMediaBackend implements MediaBackend {
                 host.trace(sent ? "dispatch" : "dispatch-refused", key + " " + operation);
                 return sent;
             }}, clock, labelsFor(sourceLabel), starter);
+            engine.setOperationTrace(host::trace);
             engine.setListener(state -> {
                 traceStates();
                 StateListener current = listener;

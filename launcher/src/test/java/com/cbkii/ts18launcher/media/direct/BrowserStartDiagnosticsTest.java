@@ -52,8 +52,7 @@ public class BrowserStartDiagnosticsTest {
         starter.start("MUSIC", AUXIO);
         now[0] += 20L;
         links.get(0).onFailed();
-        assertTrue(events.toString(), events.get(0).startsWith("diag outcome=failed elapsedMs=20 class=unknown-bind-or-root"));
-        assertEquals("failed media service connection failed", events.get(1));
+        assertFailureReceipt(20L);
     }
 
     @Test public void lateFailureDoesNotInventRootRejection() {
@@ -61,7 +60,20 @@ public class BrowserStartDiagnosticsTest {
         starter.start("MUSIC", AUXIO);
         now[0] += 900L;
         links.get(0).onFailed();
-        assertTrue(events.toString(), events.get(0).contains("class=unknown-bind-or-root"));
+        assertFailureReceipt(900L);
+    }
+
+    private void assertFailureReceipt(long elapsed) {
+        assertEquals(events.toString(), 3, events.size());
+        String request = events.get(0), failure = events.get(1);
+        assertTrue(request, request.contains("phase=connect-request"));
+        assertTrue(failure, failure.contains("phase=connection-callback"));
+        assertTrue(failure, failure.contains("elapsedMs=" + elapsed));
+        assertTrue(failure, failure.contains("class=unknown-bind-or-root"));
+        java.util.regex.Matcher attempt = java.util.regex.Pattern.compile("attempt=(\\d+)").matcher(request);
+        assertTrue(request, attempt.find());
+        assertTrue(failure, failure.contains("attempt=" + attempt.group(1) + " "));
+        assertEquals("failed media service connection failed", events.get(2));
     }
 
     @Test public void noBindIsAttemptedBeforeUserUnlock() {

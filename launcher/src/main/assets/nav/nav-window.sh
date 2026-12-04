@@ -584,10 +584,15 @@ launch_freeform_once() {
   journal_launch dispatching
   cold_mode=5
   [ "$METHOD" != N2 ] || cold_mode=1
+  # Only automatic acquisition is a no-user-action Activity admission. Manual
+  # dashboard/fullscreen requests retain the original explicit-user flags.
+  cold_flags=0x10000000
+  [ "$COLD_POLICY" != automatic ] || cold_flags=0x10040000
   if [ "$direct_options" = 1 ]; then
+    check_automatic_dispatch
     bounded am start --user "$ANDROID_USER" --display 0 --windowingMode "$cold_mode" \
       -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
-      -f 0x10000000 -n "$component" >"$LAUNCH_OUTPUT" 2>&1
+      -f "$cold_flags" -n "$component" >"$LAUNCH_OUTPUT" 2>&1
     LAUNCH_EXIT=$?
     if grep -q -i -E 'Unknown option.*(--windowingMode|--display)' "$LAUNCH_OUTPUT"; then
       # Framework parser refusal proves the first command did not admit an Activity.
@@ -598,9 +603,10 @@ launch_freeform_once() {
     fi
   fi
   if [ "$direct_options" = 0 ]; then
+    check_automatic_dispatch
     bounded am start --user "$ANDROID_USER" \
       -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
-      -f 0x10000000 -n "$component" >"$LAUNCH_OUTPUT" 2>&1
+      -f "$cold_flags" -n "$component" >"$LAUNCH_OUTPUT" 2>&1
     LAUNCH_EXIT=$?
   fi
   check_cold_launch_result FREEFORM_LAUNCH_FAILED FREEFORM_LAUNCH_UNSUPPORTED
@@ -615,7 +621,23 @@ launch_claim_path() {
   launch_marker="$ROOT_DIR/launch-$ANDROID_USER-$PKG-$current_boot"
 }
 
+automatic_receipt_current() {
+  [ "$COLD_POLICY" = automatic ] || return 0
+  case "${TS18_CONSENT_UNTIL_S:-}" in ''|*[!0-9]*) return 1;; esac
+  read -r consent_uptime _ < /proc/uptime || return 1
+  [ "${consent_uptime%%.*}" -lt "$TS18_CONSENT_UNTIL_S" ]
+}
+
+check_automatic_dispatch() {
+  if ! automatic_receipt_current; then
+    clear_launch_claim
+    clear_automatic_refusal
+    fail AUTOSTART_DISABLED_OR_UNAVAILABLE "consent_expired_before_dispatch"
+  fi
+}
+
 claim_cold_launch() {
+  automatic_receipt_current || fail AUTOSTART_DISABLED_OR_UNAVAILABLE "consent_expired_before_claim"
   [ "$COLD_POLICY" != deny ] || fail AUTOSTART_DISABLED_OR_UNAVAILABLE
   launch_claim_path || fail LAUNCH_MARKER_FAILED
   # Changing runtime storage on upgrade must not forget an accepted/uncertain
@@ -1181,6 +1203,7 @@ case "$action" in
           native_launch_supported || fail FULLSCREEN_LAUNCH_UNSUPPORTED
           claim_cold_launch
           journal_launch dispatching
+          check_automatic_dispatch
           bounded am start --user "$ANDROID_USER" --display 0 --windowingMode 1 \
             -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
             -f 0x10000000 -n "$cold_component" >"$LAUNCH_OUTPUT" 2>&1
@@ -1252,11 +1275,11 @@ case "$action" in
       prepare_until="${TS18_STAGE_UNTIL:-0}"
       valid_uint "$prepare_until" || fail BAD_DEADLINE
       bounded am start --user "$ANDROID_USER" --display 0 -a android.intent.action.MAIN \
-        -c android.intent.category.LAUNCHER -f 0x10000000 -n "$startup_entry" \
+        -c android.intent.category.LAUNCHER -f 0x10040000 -n "$startup_entry" \
         --el org.oxycblt.auxio.extra.PREPARE_UNTIL "$prepare_until" >"$LAUNCH_OUTPUT" 2>&1
     else
       bounded am start --user "$ANDROID_USER" --display 0 -a android.intent.action.MAIN \
-        -c android.intent.category.LAUNCHER -f 0x10000000 -n "$startup_entry" >"$LAUNCH_OUTPUT" 2>&1
+        -c android.intent.category.LAUNCHER -f 0x10040000 -n "$startup_entry" >"$LAUNCH_OUTPUT" 2>&1
     fi
     startup_rc=$?
     if [ "$startup_rc" != 0 ] || grep -q -E 'Error:|Error type|Exception|Permission Denial:' "$LAUNCH_OUTPUT"; then

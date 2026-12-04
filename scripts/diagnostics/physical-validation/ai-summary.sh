@@ -5,7 +5,7 @@ MODDIR=${0%/*}
 . "$MODDIR/lib.sh"
 OUT=$1; RUN=$2
 case "$OUT" in
-  /storage/emulated/0/Download/TS18-Validation-v3.6.0/boot-*|/sdcard/Download/TS18-Validation-v3.6.0/boot-*|/mnt/user/0/primary/Download/TS18-Validation-v3.6.0/boot-*) ;;
+  /storage/emulated/0/Download/TS18-Validation-v3.7.0/boot-*|/sdcard/Download/TS18-Validation-v3.7.0/boot-*|/mnt/user/0/primary/Download/TS18-Validation-v3.7.0/boot-*) ;;
   *) exit 2;;
 esac
 [ -d "$OUT" ] && [ ! -L "$OUT" ] || exit 3
@@ -33,7 +33,7 @@ REPORT="$OUT/AI-EVENTS.tsv"
 {
   printf '# TS18 physical validation run %s/3 — AI evidence map\n\n' "$RUN"
   printf '## Provenance and evidence limits\n'
-  printf -- '- Module: v3.6.0; boot ID: `%s`.\n' "$(b cat "$OUT/boot-id.txt" 2>/dev/null)"
+  printf -- '- Module: v3.7.0; boot ID: `%s`.\n' "$(b cat "$OUT/boot-id.txt" 2>/dev/null)"
   printf -- '- Instrumentation: passive snapshots/logcat/screen recording; all Music/Radio/Nav actions are user-driven.\n'
   printf -- '- Video structure checked only; meaningful pixels and touches require visual inspection. No audible audio is captured.\n'
   printf -- '- This root-domain collector does **not** establish launcher-UID Binder rights or the application-UID input/touch boundary.\n'

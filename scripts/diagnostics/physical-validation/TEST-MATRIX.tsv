@@ -1,5 +1,5 @@
 id	physical_action	pass_evidence_required	passive_capture_source	default_status
-APK_PAIR	Install signed launcher d8e9378 Auxio 6b00bc1 Maps ab7ecd0	Exact base APK SHA256 MATCH; signing/embedded source separately confirmed	APK-MATCH.tsv; apps/*	NOT_RUN
+APK_PAIR	Install only the exact signed triplet in expected-apks.tsv	Exact base APK SHA256 MATCH; signing/embedded source separately confirmed	APK-MATCH.tsv; apps/*	NOT_RUN
 WP1_NEXT	20 or more deliberate Next requests during playing queue	20 distinct committed replacements; no blank metadata ACK or passive PREPARE	target-logcat*; TS18Transport; media_session; notes	NOT_RUN
 WP1_PREVIOUS	Several Previous taps >3s into playing track	Rewind acknowledged on same Auxio track without stale restore; no false ACK	target-logcat*; TS18Media; snapshots; notes	NOT_RUN
 WP2_FULLSCREEN	Maps compact/fullscreen/HOME cycles	Exact task, user, display, window mode, effective bounds and visible pixels/touch	activity/windows/recents snapshots; video; notes	NOT_RUN
@@ -9,3 +9,8 @@ WP4_COLD_MUSIC_RADIO	First HOME Music Play and Radio Play without priming	One ta
 WP4_AUDIBLE_HANDOVER	Music→Radio then Radio→Music	Replacement audible before old player paused; no duplicate command	TS18Media; audio snapshots; operator ears/phone video	NOT_RUN
 WP5_LIFECYCLE	Two Android reboots, separately true cold power, separately ACC wake	Distinct boot IDs; demonstrated power event; ACC evidence not inferred	boot-id; uptime; video; user notes	NOT_RUN
 WP5_COLLECTOR	Passive unattended recording and sealing	Native producer stop records; verified ZIP/manifest; run caps respected	LOG-STREAM-STATUS; SUMMARY; MANIFEST.sha256	NOT_RUN
+AUTO_COLD_ON	Untouched HOME with affirmative Maps consent, no manual Retry	One accepted acquisition; no false home.first_input after internal preparation; correct task and visible map	TS18Startup; TS18Nav; TS18Media; video; notes	NOT_RUN
+AUTO_COLD_OFF_UNKNOWN	Leave actual preference OFF or observe unavailable provider; manual Restore map here only afterwards	No automatic cold acquisition without current affirmative consent; manual path independent	accepted-evidence; framework-admission; task logs	NOT_RUN
+OWN_SCREEN	Leave Maps Settings open then return to map	No repeated mutating operations while held; same task resumes after meaningful edge	TS18Nav; task events; video	NOT_RUN
+INPUT_INCIDENT	Optional focused capture only if blocked touches recur, before and after one shade cycle	Correlate input windows/regions/owner and exact foreground to observed incident; otherwise UNKNOWN	input-incident/SAMPLES.tsv; paired dumps; video; notes	NOT_RUN
+QUIET_COMPARISON	Untouched first 90s of boot 2	Separate logs-only admission from recorder/probe workload, not a cold-power claim	QUIET_START; QUIET_END; phase logs	NOT_RUN

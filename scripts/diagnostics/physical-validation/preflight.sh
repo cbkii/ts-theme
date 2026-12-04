@@ -2,7 +2,7 @@
 # No activity/service initiation, no generic service call, no settings put, no mutation.
 MODDIR=${0%/*}; . "$MODDIR/lib.sh"
 OUT=$1; RUN=$2
-case "$OUT" in /storage/emulated/0/Download/TS18-Validation-v3.6.0/boot-*|/sdcard/Download/TS18-Validation-v3.6.0/boot-*|/mnt/user/0/primary/Download/TS18-Validation-v3.6.0/boot-*) ;; *) exit 2;; esac
+case "$OUT" in /storage/emulated/0/Download/TS18-Validation-v3.7.0/boot-*|/sdcard/Download/TS18-Validation-v3.7.0/boot-*|/mnt/user/0/primary/Download/TS18-Validation-v3.7.0/boot-*) ;; *) exit 2;; esac
 number "$RUN" && [ "$RUN" -le 3 ] && [ "$RUN" -ge 1 ] || exit 2
 USERID=$(android_user)
 if ! number "$USERID"; then USERID=0; USER_FALLBACK=LAST_VERIFIED_TS18_USER0; else USER_FALLBACK=LIVE_CURRENT_USER; fi

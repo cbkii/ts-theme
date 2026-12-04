@@ -29,7 +29,10 @@ final class MaskedSourcePreparation {
     private long deadline;
     private int sourceTask;
     private volatile boolean ended, cancelRequested, mapParked;
-    private boolean automatic;
+    private enum Authority { AUTOMATIC, USER_JOINED, CANCELLED }
+    private volatile Authority authority = Authority.USER_JOINED;
+    private volatile boolean operatorInput;
+    private boolean awaitingOperator;
     private boolean dispatched, restoring, launchInFlight, presentationLeased;
 
     MaskedSourcePreparation(Activity home, StartupReadinessCoordinator.LoaderUi loader,
@@ -38,7 +41,7 @@ final class MaskedSourcePreparation {
     }
 
     /** An automatic (not user-requested) transaction: it must not take focus from a focused map. */
-    void automatic() { automatic = true; }
+    void automatic() { authority = Authority.AUTOMATIC; }
 
     void begin(String packageName, long until, Consumer<Boolean> done) {
         completions.add(done); pkg = packageName;
@@ -65,12 +68,17 @@ final class MaskedSourcePreparation {
             finish(false); return;
         }
         main.postDelayed(this::cancel, Math.max(1L, deadline - SystemClock.elapsedRealtime()));
-        if (navigation != null) { presentationLeased = true; navigation.deferAutomaticPresentation(true); }
+        if (navigation != null) {
+            presentationLeased = navigation.acquirePresentationLease(this);
+            if (!presentationLeased) { finish(false); return; }
+        }
         awaitNavigation();
     }
 
     private void awaitNavigation() {
-        if (ended) return;
+        if (ended || cancelRequested) return;
+        if (passiveYielded()) { awaitingOperator = true; return; }
+        awaitingOperator = false;
         // Do not cancel/replay an already accepted map transaction to get a staging slot.
         if (navigation != null && navigation.busy()) {
             main.postDelayed(this::awaitNavigation, 250L); return;
@@ -80,9 +88,11 @@ final class MaskedSourcePreparation {
         loader.mask(true);
         loader.whenMaskDrawn(() -> {
             if (ended || !loader.ownsMask() || !loader.canMask()) { finish(false); return; }
+            if (passiveYielded()) { deferPassiveAdmission(); return; }
             launchInFlight = true;
             io.execute(() -> {
                 if (ended || cancelRequested) { postLaunchFailed(); return; }
+                if (passiveYielded()) { main.post(this::deferPassiveAdmission); return; }
                 NavigationHelperResult before = observe(deadline);
                 if (!valid(before)) { postLaunchFailed(); return; }
                 if (before.taskId != home.getTaskId()) {
@@ -91,7 +101,7 @@ final class MaskedSourcePreparation {
                         postLaunchFailed(); return;
                     }
                     // The driver is using the map: automatic preparation waits for a later epoch.
-                    if (automatic) { postLaunchFailed(); return; }
+                    if (authority != Authority.USER_JOINED) { postLaunchFailed(); return; }
                     NavigationHelperResult parked = RootTaskSession.get(home).runCurrent(deadline,
                             "return-home", user(), "app.organicmaps.incar", Integer.toString(before.taskId),
                             home.getPackageName(), Integer.toString(home.getTaskId()));
@@ -101,6 +111,7 @@ final class MaskedSourcePreparation {
                 if (ended || cancelRequested || !StartupMaskFocus.validTitle(StartupMaskFocus.activeTitle)) {
                     postLaunchFailed(); return;
                 }
+                if (passiveYielded()) { main.post(this::deferPassiveAdmission); return; }
                 NavigationRootHelper helper = new NavigationRootHelper(home);
                 helper.setDeadline(deadline);
                 NavigationHelperResult launch = helper.run("startup-source", pkg, launchEntry,
@@ -111,7 +122,17 @@ final class MaskedSourcePreparation {
                     // An uncertain accepted launch is never replayed through another method.
                     dispatched = launch.success || "STARTUP_SOURCE_UNCERTAIN".equals(launch.code)
                             || "PHASE_TIMEOUT".equals(launch.code);
-                    if (!launch.success || cancelRequested) { cleanupAfterLaunch(); return; }
+                    // A service-only Music entry may already have finished at HOME even
+                    // when the shell's admission receipt timed out. Observe that one
+                    // accepted/uncertain operation under its ORIGINAL deadline. Never
+                    // repeat the launch or extend the driver's command budget.
+                    boolean observeUncertainMusic = key == MediaSourceKey.MUSIC && dispatched
+                            && SystemClock.elapsedRealtime() < deadline;
+                    if (cancelRequested || (!launch.success && !observeUncertainMusic)) {
+                        cleanupAfterLaunch(); return;
+                    }
+                    if (!launch.success)
+                        MediaEventTrace.record("startup-loader", "observe-uncertain", launch.code);
                     Ts18LauncherApplication.mediaFacade(home).afterActivityPreparation(key, pkg);
                     observeSource();
                 });
@@ -194,14 +215,38 @@ final class MaskedSourcePreparation {
 
     boolean launchAdmittedOrUncertain() { return dispatched; }
 
-    boolean serves(String packageName) { return !ended && packageName.equals(pkg); }
-    void join(Consumer<Boolean> callback) { if (!ended) completions.add(callback); }
+    boolean serves(String packageName) { return !ended && !cancelRequested && packageName.equals(pkg); }
+    // ACTION_DOWN is not an action selection. Keep the already admitted preparation
+    // available for the subsequent same-source click. External navigation, dismissal,
+    // screen-off and incompatible explicit source requests cancel separately.
+    void noteOperatorInput() { operatorInput = true; }
+    private boolean passiveYielded() { return operatorInput && authority == Authority.AUTOMATIC; }
+
+    private void deferPassiveAdmission() {
+        launchInFlight = false;
+        if (ended) return;
+        if (cancelRequested) { cleanupAfterLaunch(); return; }
+        // No source launch was admitted. Release the opaque mask while waiting for
+        // an actual same-source action; the original deadline still owns cleanup.
+        loader.hide();
+        awaitingOperator = true;
+        if (!passiveYielded()) awaitNavigation();
+    }
+
+    void join(Consumer<Boolean> callback) {
+        if (!ended && !cancelRequested) {
+            authority = Authority.USER_JOINED;
+            completions.add(callback);
+            if (awaitingOperator) awaitNavigation();
+        }
+    }
 
     private void postLaunchFailed() { main.post(() -> { launchInFlight = false; cleanupAfterLaunch(); }); }
 
     void cancel() {
         if (ended) return;
         cancelRequested = true;
+        authority = Authority.CANCELLED;
         // Keep the mask until an in-flight launch has reached its bounded outcome.
         if (launchInFlight) return;
         if (restoring) return;
@@ -250,10 +295,10 @@ final class MaskedSourcePreparation {
         ended = true;
         main.removeCallbacksAndMessages(null);
         loader.hide();
-        if (navigation != null && presentationLeased) navigation.deferAutomaticPresentation(false);
-        // This transaction changed task focus/z-order (parked the map and/or started a source
-        // Activity). The navigation owner re-verifies and re-presents; WINDOWED is no longer proof.
-        if (navigation != null && (mapParked || dispatched)) navigation.restorePresentationAfterStaging();
+        // Only the acquiring transaction can release the lease. Invalidate the old
+        // presentation before continuing, including a pending goal with no task yet.
+        if (navigation != null && presentationLeased)
+            navigation.releasePresentationLease(this, mapParked || dispatched);
         io.shutdown();
         released.run();
         MediaEventTrace.record("startup-loader", ready ? "background-ready" : "released", pkg);

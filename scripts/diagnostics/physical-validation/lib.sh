@@ -86,12 +86,14 @@ stop_video_job() {
   if group_alive "$id"; then signal_job "$id" KILL; b sleep 1; fi
 }
 capture() {
-  local file=$1 seconds=$2 cap=$3 rc used remaining; shift 3
+  local file=$1 seconds=$2 cap=$3 rc used remaining header payload started cap_state; shift 3
+  started=$(stamp)
   if [ -n "$RUN_BUDGET_BYTES" ] && [ -d "$OUT" ]; then
     used=$(b du -sk "$OUT" 2>/dev/null | b awk '{print $1+0}')
     remaining=$((RUN_BUDGET_BYTES-used*1024-131072))
     if [ "$remaining" -lt 8192 ]; then
       status BUDGET WARN "skipped capture $file; remaining=${remaining}B"
+      printf 'status=BLOCKED_BUDGET start=%s end=%s\n' "$started" "$(stamp)" > "$file.meta"
       return 2
     fi
     [ "$cap" -le "$remaining" ] || cap=$remaining
@@ -100,11 +102,20 @@ capture() {
   {
     printf '# uptime=%s timeout=%s cap=%s command=' "$(stamp)" "$seconds" "$cap"
     printf '%s ' "$@"; printf '\n'
+    header=$(size "$file")
     (bounded "$seconds" "$@" 2>&1; printf '%s\n' "$?" > "$file.rc") | b head -c "$cap"
-    printf '\n# output capped before writing; rc in companion .rc (missing => interrupted)\n'
+    payload=$(($(size "$file")-header))
+    cap_state=BELOW_CAP
+    [ "$payload" -lt "$cap" ] || cap_state=CAP_REACHED_OR_EXACT
+    printf 'start=%s end=%s payload_bytes=%s cap=%s cap_state=%s\n' \
+      "$started" "$(stamp)" "$payload" "$cap" "$cap_state" > "$file.meta"
+    printf '\n# producer rc in companion .rc; payload evidence in .meta (missing => interrupted)\n'
   } > "$file"
   rc=$(b cat "$file.rc" 2>/dev/null)
-  case "$rc" in 0) status "$file" PASS 'command exited 0; inspect output for readiness/errors';;
+  case "$rc" in 0)
+    if b grep -q 'cap_state=BELOW_CAP' "$file.meta" 2>/dev/null; then
+      status "$file" PASS 'command exited 0; inspect output for readiness/errors'
+    else status "$file" WARN 'cap reached or exact; completeness UNKNOWN'; fi;;
     124|137|143) status "$file" WARN "timeout/termination rc=$rc; dependants UNKNOWN";;
     *) status "$file" WARN "rc=${rc:-interrupted}; cap or unavailable service possible";; esac
 }
@@ -127,7 +138,7 @@ download_probe() {
         END{if(fs ~ /^(sdcardfs|fuse|fuseblk|esdfs)$/ && opts !~ /(^|,)ro(,|$)/)print "yes"}' /proc/self/mountinfo)
     fi
     [ "$mountok" = yes ] || continue
-    root="$p/TS18-Validation-v3.6.0"
+    root="$p/TS18-Validation-v3.7.0"
     [ ! -L "$root" ] || continue
     b mkdir -p "$root" || continue
     f="$root/.probe-$ident-$$"

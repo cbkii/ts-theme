@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reassemble TS18 bounded archive parts OFF DEVICE after SHA-256 validation.
 
-Usage: python3 reassemble_parts.py <Download/TS18-Validation-v3.6.0> <third-boot-id>
+Usage: python3 reassemble_parts.py <Download/TS18-Validation-v3.7.0> <third-boot-id>
 Creates the corresponding .tar.gz only on the host, never writes to TS18.
 """
 from __future__ import annotations
@@ -15,12 +15,12 @@ import tarfile
 def reassemble(directory: Path, third_boot_id: str) -> Path:
     if not re.fullmatch(r'[a-f0-9-]+', third_boot_id):
         raise ValueError('invalid boot ID')
-    prefix = f'TS18-Validation-v3.6.0-{third_boot_id}.tar.gz.part-'
+    prefix = f'TS18-Validation-v3.7.0-{third_boot_id}.tar.gz.part-'
     manifest = directory / f'{prefix}MANIFEST.sha256'
     lines = manifest.read_text(encoding='utf-8').splitlines()
     expected = {}
     for line in lines:
-        m = re.fullmatch(r'([a-f0-9]{64})  (TS18-Validation-v3.6.0-[a-f0-9-]+\.tar\.gz\.part-\d{3})', line)
+        m = re.fullmatch(r'([a-f0-9]{64})  (TS18-Validation-v3.7.0-[a-f0-9-]+\.tar\.gz\.part-\d{3})', line)
         if not m or not m.group(2).startswith(prefix) or m.group(2) in expected:
             raise ValueError('invalid part manifest')
         expected[m.group(2)] = m.group(1)
@@ -45,7 +45,7 @@ def reassemble(directory: Path, third_boot_id: str) -> Path:
             raise ValueError(f'SHA mismatch: {name}')
     if total > 100_000_000:
         raise ValueError('combined archive is oversized')
-    output = directory / f'TS18-Validation-v3.6.0-{third_boot_id}.tar.gz'
+    output = directory / f'TS18-Validation-v3.7.0-{third_boot_id}.tar.gz'
     if output.exists():
         raise FileExistsError(f'will not replace existing output: {output}')
     temp = directory / f'.reassembling-{third_boot_id}.partial'

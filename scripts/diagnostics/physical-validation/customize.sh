@@ -23,7 +23,7 @@ if [ -e /data/adb/service.d/ts18-startup-hook.sh ]; then
 fi
 ui_print 'At most three boot IDs; each has 5-min passive capture and optional screen video.'
 ui_print 'No app launches, service calls, permission grants, setting or OEM control mutations.'
-ui_print 'Output: verified Download/TS18-Validation-v3.6.0/; 32MB x 3 sampled raw budget.'
+ui_print 'Output: verified Download/TS18-Validation-v3.7.0/; 32MB x 3 sampled raw budget.'
 ui_print 'Default validation mode; consecutive 45s video segments per boot if storage allows.'
 ui_print 'At most five <=20MB compressed parts; raw run folders are preserved.'
 ui_print 'No runtime write in /data/adb or /tmp. Action shows status only.'

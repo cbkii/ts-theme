@@ -14,7 +14,7 @@ Investigate and perfect these in order, using the current code and actual instal
 6. Correct controls, metadata and source handover. State belongs to the intended package/token; retain prior playback until replacement playback is observed.
 7. Seamless preparation. Prefer service-owned readiness; use the implemented bounded opaque mask for explicit cold NavRadio recovery where its background contract is insufficient. No unmasked automatic launch, unsolicited tuner selection or stuck overlay.
 8. Diagnose app-owned permission/location/route/renderer issues in the owning repository; launcher task fixes must not mask them.
-9. Reduce duplicate owners, observers, polling, root launches and main-thread I/O. Keep N2 reliability ahead of N3 experimentation.
+9. Reduce duplicate owners, observers, polling, root launches and main-thread I/O. Keep N2 reliability ahead of unrelated experiments; N3 is retired.
 10. Preserve established automotive layout, settings/import compatibility, real app icons, measured SystemUI-safe geometry and binary Day/Night appearance.
 11. Qualify one matched TESTING stack through one simple final owner-run physical campaign before production promotion.
 
@@ -30,7 +30,7 @@ Use [the consolidated campaign](CONSOLIDATED_TESTING_PLAYBOOK.md) with exact sou
 
 - Installed API29 NavRadio protocol and passive non-disruption remain device-specific. Early safe portions may prepare; a closed app that inherently selects the tuner should finish automatically on explicit Play.
 - Stock TW Radio native controls, vendor illumination, Bluetooth/projection and reverse-camera lifecycle need their own evidenced authority and qualification; do not invent OEM commands.
-- N3 remains an isolated default-off developer experiment. Its API29 input/embedding limits do not justify a privileged host or displacement of N2.
+- N3 is retired from the product and CI. Its API29 input/embedding limits do not justify reintroducing a privileged host or displacement of N2.
 - Other navigators need their own task/bootstrap/window evidence. Organic Maps behaviour cannot be imposed on a donor's different valid lifecycle.
 
 Measure startup/return latency, CPU, memory and launch churn on the actual candidate and comparable state. Timeout constants and code removal are not performance measurements.

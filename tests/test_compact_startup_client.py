@@ -34,7 +34,7 @@ public static void until(long time){for(int n=0;;n++){Job next;synchronized(jobs
             'android/media/AudioManager.java': 'package android.media;public class AudioManager{public static int MODE_NORMAL=0;public int getMode(){return 0;}}',
             'android/provider/Settings.java': 'package android.provider;public class Settings{public static class Global{public static String BOOT_COUNT="boot";public static int getInt(Object r,String k,int d){return 7;}}}',
             'android/net/Uri.java': 'package android.net;public class Uri{public static Uri parse(String s){return new Uri();}public Uri buildUpon(){return this;}public Uri appendQueryParameter(String k,String v){return this;}public Uri build(){return this;}}',
-            'android/database/Cursor.java': 'package android.database;public interface Cursor extends AutoCloseable{boolean moveToFirst();int getInt(int c);String getString(int c);int getColumnIndexOrThrow(String k);void close();}',
+            'android/database/Cursor.java': 'package android.database;public interface Cursor extends AutoCloseable{boolean moveToFirst();int getInt(int c);long getLong(int c);String getString(int c);int getColumnIndex(String k);int getColumnIndexOrThrow(String k);void close();}',
             'android/content/pm/ApplicationInfo.java': 'package android.content.pm;public class ApplicationInfo{public int uid=24000;}',
             'android/content/pm/PackageManager.java': 'package android.content.pm;public class PackageManager{public static class NameNotFoundException extends Exception{}public ApplicationInfo getApplicationInfo(String p,int f)throws NameNotFoundException{return new ApplicationInfo();}}',
             'android/content/SharedPreferences.java': 'package android.content;public class SharedPreferences{public int getInt(String k,int d){return d;}public SharedPreferences edit(){return this;}public SharedPreferences putInt(String k,int v){return this;}public void apply(){}}',
@@ -54,14 +54,26 @@ import android.os.*;import android.content.*;import java.util.concurrent.*;
 public class Harness{
 static void check(boolean b){if(!b)throw new AssertionError();}
 static void waitFor(java.util.function.BooleanSupplier condition)throws Exception{long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);while(!condition.getAsBoolean()){if(System.nanoTime()>end)throw new AssertionError("worker did not run");Thread.sleep(1);}}
+static void pumpUntil(java.util.function.BooleanSupplier condition)throws Exception{waitFor(()->{Handler.until(SystemClock.now);return condition.getAsBoolean();});}
 public static void main(String[] args)throws Exception{
 var sized=new CompactStartupClient.Snapshot(true,true,true,42,600,300);
 check(sized.surfaceMatches(640,360));check(!sized.surfaceMatches(500,360));
 check(!new CompactStartupClient.Snapshot(true,true,true,42,0,0).surfaceMatches(640,360));
+var prior=new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,81,100,true,true,4);
+var stale=new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,81,101,true,true,4);
+var newFrame=new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,81,120,true,true,5);
+var newHost=new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,82,120,true,true,1);
+check(!prior.freshFor(prior,101,false));check(prior.allowsAutomatic(100));check(!prior.allowsAutomatic(8100));check(!prior.ended().allowsAutomatic(101));check(!prior.withoutConsent().allowsAutomatic(101));
+check(!stale.freshFor(prior,101,true));check(stale.freshFor(prior,101,false));
+check(newFrame.freshFor(prior,101,true));check(newHost.freshFor(prior,101,true));
+var invalidated=prior.withoutConsent();check(!invalidated.consentKnown&&invalidated.providerAvailable&&invalidated.surfaceMatches(640,360));
+check(!invalidated.ended().consentKnown);check(!CompactStartupClient.Snapshot.consent(true).withoutConsent().consentKnown);
+check(!new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,81,120,true,false,5).surfaceMatches(640,360));
+check(!new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,81,120,false,false,-1).freshFor(prior,101,true));
 int[] callbacks={0};CompactStartupClient c=new CompactStartupClient(new Context(),s->{check(!s.compatible);callbacks[0]++;});
 ContentResolver.block=true;c.watch();waitFor(()->ContentResolver.observes.get()==1);
-Handler.until(2000);check(callbacks[0]==1);Handler.until(2500);waitFor(()->ContentResolver.observes.get()==2);
-Handler.until(4500);Handler.until(5500);check(callbacks[0]==3);check(ContentResolver.observes.get()==2);
+Handler.until(2000);pumpUntil(()->callbacks[0]==1);Handler.until(2500);waitFor(()->ContentResolver.observes.get()==2);
+Handler.until(4500);pumpUntil(()->callbacks[0]==2);Handler.until(5500);pumpUntil(()->callbacks[0]==3);check(ContentResolver.observes.get()==2);
 // Both timed-out calls may recover after several failures. Observation must resume
 // inside the boot window rather than stopping permanently after the third refusal.
 ContentResolver.block=false;ContentResolver.release.countDown();
@@ -74,7 +86,7 @@ for(int retry=0;retry<5&&ContentResolver.observes.get()<3;retry++){
  Handler.until(7000+retry*3000);
  waitFor(()->{try{return ContentResolver.observes.get()>=3||!busy.getBoolean(c);}catch(Exception e){throw new AssertionError(e);}});
 }
-check(ContentResolver.observes.get()==3);waitFor(()->pool.getActiveCount()==0);Handler.until(SystemClock.now);check(callbacks[0]>=4);
+check(ContentResolver.observes.get()==3);waitFor(()->pool.getActiveCount()==0);pumpUntil(()->callbacks[0]>=4);
 int completedCallbacks=callbacks[0];long checkpoint=SystemClock.now+500;
 // Saturated cleanup is harmless, as is canonical HOME redirect followed by onDestroy.
 c.close();c.close();ContentResolver.release.countDown();Thread.sleep(20);Handler.until(checkpoint);check(callbacks[0]==completedCallbacks);
@@ -89,20 +101,23 @@ SystemClock.now=checkpoint+2499;schedule.invoke(d,CompactStartupClient.Snapshot.
 Thread.sleep(10);check(ContentResolver.observes.get()==3);
 // Genuine authenticated events remain observable after the periodic window expires.
 m=new Message();m.what=1;m.sendingUid=24000;Messenger.handler.handleMessage(m);
-var dpool=(java.util.concurrent.ThreadPoolExecutor)field.get(d);waitFor(()->dpool.getActiveCount()==0);Handler.until(checkpoint+3500);
-waitFor(()->ContentResolver.observes.get()==4);waitFor(()->dpool.getActiveCount()==0);Handler.until(checkpoint+3500);
+var dpool=(java.util.concurrent.ThreadPoolExecutor)field.get(d);
+// The executor can report idle before the auth worker starts. Pump the looper
+// until actual provider admission rather than relying on a one-shot idle check.
+pumpUntil(()->ContentResolver.observes.get()==4);waitFor(()->dpool.getActiveCount()==0);Handler.until(checkpoint+3500);
 // Root BACK requests require the current boot and authenticated sender.
 int[] returns={0};d.setHomeReturnCallback(task->{check(task==42);returns[0]++;});
 for(int n=0;n<3;n++){
  Message back=new Message();back.what=2;back.arg1=42;back.arg2=n==1?6:7;back.sendingUid=n==0?123:24000;
  int beforeAuth=CompactStartupPeer.auth.get();Messenger.handler.handleMessage(back);
- waitFor(()->CompactStartupPeer.auth.get()>beforeAuth);waitFor(()->dpool.getActiveCount()==0);Handler.until(checkpoint+3500);
+ waitFor(()->CompactStartupPeer.auth.get()>beforeAuth);waitFor(()->dpool.getActiveCount()==0);
+ if(n==2)pumpUntil(()->returns[0]==1);else Handler.until(checkpoint+3500);
  check(returns[0]==(n==2?1:0));
 }
 // The actual client must publish a finite terminal state, even with no more lifecycle events.
 Handler originalHandler=Messenger.handler;boolean[] ended={false};CompactStartupClient terminal=new CompactStartupClient(new Context(),s->ended[0]=s.acquisitionEnded);
 var terminalUntil=CompactStartupClient.class.getDeclaredField("until");terminalUntil.setAccessible(true);terminalUntil.setLong(terminal,SystemClock.now+1);
-schedule.invoke(terminal,CompactStartupClient.Snapshot.unknown());Handler.until(SystemClock.now+2);check(ended[0]);terminal.close();Messenger.handler=originalHandler;
+schedule.invoke(terminal,CompactStartupClient.Snapshot.unknown());Handler.until(SystemClock.now+2);check(ended[0]);long expiredWindow=terminalUntil.getLong(terminal);terminal.watch();check(terminalUntil.getLong(terminal)==expiredWindow);terminal.close();Messenger.handler=originalHandler;
 d.close();d.close();
 // Real client: registered provider returns no cursor, authenticated cold preference
 // can admit one launch but supplies neither a task nor a renderer; OFF remains OFF.
@@ -110,13 +125,21 @@ for(Boolean consent:new Boolean[]{true,false,null}) {
  CompactStartupConsent.next=consent;boolean[] got={false};
  CompactStartupClient cold=new CompactStartupClient(new Context(),s->{
   check(!s.rendererReady&&s.task<0);check(s.compatible==(consent!=null));
-  if(consent!=null)check(s.consentOnly&&s.enabled==consent);got[0]=true;
+  if(consent!=null)check(s.consentOnly&&s.consentKnown&&!s.providerAvailable&&s.enabled==consent);got[0]=true;
  });
  int previous=ContentResolver.observes.get();cold.watch();waitFor(()->ContentResolver.observes.get()>previous);
  var coldPool=(java.util.concurrent.ThreadPoolExecutor)field.get(cold);waitFor(()->coldPool.getActiveCount()==0);
- Handler.until(SystemClock.now);check(got[0]);cold.close();
+ pumpUntil(()->got[0]);cold.close();
 }
-System.out.println("PASS actual client timeout/replacement/saturation/off-main-auth/double-close");}}
+// A genuinely stuck provider must not starve independently authenticated cold consent.
+CompactStartupConsent.next=true;ContentResolver.block=true;ContentResolver.release=new CountDownLatch(1);
+boolean[] accepted={false};CompactStartupClient blocked=new CompactStartupClient(new Context(),s->{
+ if(s.consentOnly){check(s.consentKnown&&!s.providerAvailable&&s.enabled&&!s.rendererReady);accepted[0]=true;}
+});
+int beforeBlocked=ContentResolver.observes.get();blocked.watch();waitFor(()->ContentResolver.observes.get()>beforeBlocked);
+Handler.until(SystemClock.now+2000);pumpUntil(()->accepted[0]);blocked.close();
+ContentResolver.block=false;ContentResolver.release.countDown();CompactStartupConsent.next=null;
+System.out.println("PASS actual client timeout/replacement/saturation/off-main-auth/double-close/independent cold consent");}}
 ''',
         }
         files['CompactStartupClient.java'] = (ROOT / 'launcher/src/main/java/com/cbkii/ts18launcher/CompactStartupClient.java').read_text()

@@ -5,6 +5,7 @@ interface NavigationSurfaceBackend {
     String label();
     default void setDeadline(long elapsedDeadlineMs) { }
     default void setColdLaunchPolicy(String policy) { }
+    default void setColdLaunchPolicy(String policy, long consentUntil) { setColdLaunchPolicy(policy); }
     default void setPresentationEpoch(long epoch) { }
     void present(String packageName, String launchComponent, NavigationWindowBounds bounds,
             int taskId, int transactionId, Callback callback);
