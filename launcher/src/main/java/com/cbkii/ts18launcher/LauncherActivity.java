@@ -359,7 +359,8 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
 
     private void runMediaReadiness() {
         if (mediaBootstrapper != null) {
-            StartupReadinessCoordinator.get(this).onTrigger(StartupReadinessPolicy.Trigger.HOME_RESUME);
+            // A delayed media refresh is not an actual HOME lifecycle transition.
+            StartupReadinessCoordinator.get(this).onTrigger(StartupReadinessPolicy.Trigger.READINESS_CHANGED);
         }
     }
 

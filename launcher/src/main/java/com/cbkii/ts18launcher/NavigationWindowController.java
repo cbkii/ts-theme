@@ -273,17 +273,25 @@ final class NavigationWindowController {
                     || compactSnapshot.enabled != snapshot.enabled
                     || compactSnapshot.rendererReady != snapshot.rendererReady || compactSnapshot.task != snapshot.task
                     || compactSnapshot.acquisitionEnded != snapshot.acquisitionEnded;
-            if (heldUserActivityTask > 0 && snapshot.compatible
-                    && ((snapshot.task > 0 && snapshot.task != heldUserActivityTask)
-                        || (snapshot.rendererReady && (!compactSnapshot.rendererReady || changedHost))))
+            if (heldUserActivityTask > 0
+                    && ((compactSnapshot.providerAvailable && !snapshot.providerAvailable)
+                        || (snapshot.providerAvailable && ((snapshot.task > 0 && snapshot.task != heldUserActivityTask)
+                            || (snapshot.rendererReady && (!compactSnapshot.rendererReady || changedHost)))))) {
                 heldUserActivityTask = -1;
+                // A meaningful edge warrants read-only task/top-Activity discovery,
+                // not an immediate task resize or focus mutation.
+                observationOnly = true;
+                needsPresentation = false;
+            }
+            boolean discoveryChanged = compactSnapshot.task != snapshot.task
+                    || compactSnapshot.providerAvailable != snapshot.providerAvailable;
             compactSnapshot = snapshot;
             compactResolved = snapshot.consentKnown;
             if (!startupConsentObserved && snapshot.consentKnown && snapshot.enabled) {
                 startupConsentObserved = true;
                 if (activeTaskId <= 0 && activeOperationId == 0) recovery.reset();
             }
-            if (changed) startupDiscoveryPerformed = false;
+            if (discoveryChanged) startupDiscoveryPerformed = false;
             if (changed) clearFailureLatch();
             updateColdPolicy();
             if (pendingPeerResult != null && pendingPeerEpoch == presentationEpoch
@@ -808,7 +816,10 @@ final class NavigationWindowController {
         activity.getWindow().getDecorView().postDelayed(() -> {
             if (pendingPeerResult != result || pendingPeerEpoch != presentationEpoch || state == State.DESTROYED) return;
             pendingPeerResult = null;
+            // Geometry was already verified. A missing fresh renderer receipt
+            // warrants observation, not repeated focus/resize operations.
             scheduleRecovery(pkg, "PRESENTATION_UNCONFIRMED");
+            needsPresentation = false;
             drainPendingWork();
         }, 2500L);
     }

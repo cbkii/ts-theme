@@ -32,15 +32,15 @@ final class CompactStartupClient {
         }
         Snapshot(boolean compatible, boolean enabled, boolean ready, int task, int width, int height,
                 int pid, int activityInstance, long sampledAt, boolean required, boolean presented, long generation) {
-            this(compatible, enabled, ready, task, width, height, false, false,
+            this(compatible, enabled, ready, task, width, height, false, false, compatible,
                     pid, activityInstance, sampledAt, required, presented, generation);
         }
         private Snapshot(boolean compatible, boolean enabled, boolean ready, int task, int width, int height,
-                boolean ended, boolean consentOnly, int pid, int activityInstance, long sampledAt,
+                boolean ended, boolean consentOnly, boolean known, int pid, int activityInstance, long sampledAt,
                 boolean required, boolean presented, long generation) {
             this.compatible = compatible; this.enabled = enabled; rendererReady = ready; this.task = task;
             this.width = width; this.height = height; this.acquisitionEnded = ended; this.consentOnly = consentOnly;
-            consentKnown = compatible;
+            consentKnown = known;
             providerAvailable = compatible && !consentOnly;
             this.pid = pid; this.activityInstance = activityInstance; this.sampledAt = sampledAt;
             presentationRequired = required; this.presented = presented; presentationGeneration = generation;
@@ -69,9 +69,17 @@ final class CompactStartupClient {
             if (!presentationRequired || presentationGeneration < 0 || pid <= 0 || activityInstance == -1) return false;
             return !sameHost(before) || presentationGeneration > before.presentationGeneration;
         }
-        Snapshot ended() { return new Snapshot(compatible, enabled, rendererReady, task, width, height, true, consentOnly,
+        Snapshot withoutConsent() {
+            // Retain the last live observation independently of launch consent.
+            // A cold-only receipt has no live observation to preserve.
+            return providerAvailable
+                    ? new Snapshot(compatible, enabled, rendererReady, task, width, height, acquisitionEnded, false, false,
+                        pid, activityInstance, sampledAt, presentationRequired, presented, presentationGeneration)
+                    : unknown();
+        }
+        Snapshot ended() { return new Snapshot(compatible, enabled, rendererReady, task, width, height, true, consentOnly, consentKnown,
                 pid, activityInstance, sampledAt, presentationRequired, presented, presentationGeneration); }
-        static Snapshot consent(boolean enabled) { return new Snapshot(true, enabled, false, -1, -1, -1, false, true,
+        static Snapshot consent(boolean enabled) { return new Snapshot(true, enabled, false, -1, -1, -1, false, true, true,
                 -1, -1, -1L, false, false, -1L); }
         static Snapshot unknown() { return new Snapshot(false, false, false, -1); }
     }
@@ -160,7 +168,7 @@ final class CompactStartupClient {
         // Invalidate a cold receipt that raced a newly serving peer or changed
         // preference. An authenticated notification is not itself an ON/OFF answer.
         if (busy) peerInvalidated = true;
-        if (lastSnapshot.consentOnly) publish(Snapshot.unknown());
+        if (lastSnapshot.consentKnown) publish(lastSnapshot.withoutConsent());
         refresh();
     }
 
@@ -272,7 +280,7 @@ final class CompactStartupClient {
         providerPending = false;
         if (snapshot.providerAvailable) {
             lastQueryFailure = "";
-            finishRead(token, snapshot);
+            finishRead(token, peerInvalidated ? snapshot.withoutConsent() : snapshot);
             return;
         }
         // Until a fresh independently authenticated receipt is accepted, no new

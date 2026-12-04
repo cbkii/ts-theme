@@ -89,7 +89,7 @@ final class StartupReadinessCoordinator {
         if (trigger == Trigger.HOME_RESUME || trigger == Trigger.SCREEN_ON || trigger == Trigger.ACC_ON) {
             // A media-owned pause/resume is not a new operator HOME epoch.
             // Preserve an actual input/external-navigation yield until the lease settles.
-            if (staging == null || waking) yielded = false;
+            if (waking) yielded = false;
             if (screenOff) {
                 screenOff = false;
                 for (MediaSourceKey key : MediaSourceKey.values()) policy.configurationChanged(source(key));
@@ -293,7 +293,9 @@ final class StartupReadinessCoordinator {
     void attachNavigationHook(NavigationHook hook) { navigation = hook; }
     void detachNavigationHook(NavigationHook hook) { if (navigation == hook) navigation = null; }
     void onHomeResumed(Activity activity) {
+        boolean newHomeResume = !homeResumed || homeHost.get() != activity;
         homeHost = new java.lang.ref.WeakReference<>(activity);
+        if (newHomeResume && staging == null) yielded = false;
         homeResumed = true;
         if (initialAdmission != null) { main.removeCallbacks(initialAdmission); initialAdmission = null; }
         onTrigger(Trigger.HOME_RESUME);

@@ -66,6 +66,8 @@ var newHost=new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,82,120
 check(!prior.freshFor(prior,101,false));
 check(!stale.freshFor(prior,101,true));check(stale.freshFor(prior,101,false));
 check(newFrame.freshFor(prior,101,true));check(newHost.freshFor(prior,101,true));
+var invalidated=prior.withoutConsent();check(!invalidated.consentKnown&&invalidated.providerAvailable&&invalidated.surfaceMatches(640,360));
+check(!invalidated.ended().consentKnown);check(!CompactStartupClient.Snapshot.consent(true).withoutConsent().consentKnown);
 check(!new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,81,120,true,false,5).surfaceMatches(640,360));
 check(!new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,81,120,false,false,-1).freshFor(prior,101,true));
 int[] callbacks={0};CompactStartupClient c=new CompactStartupClient(new Context(),s->{check(!s.compatible);callbacks[0]++;});
