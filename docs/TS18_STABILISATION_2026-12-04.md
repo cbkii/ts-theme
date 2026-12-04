@@ -52,6 +52,10 @@ The alternate preparation owns a fresh readiness generation even if the browser 
 
 The owner-provided v3.6.0/v3.6.1 captures are retained unchanged. The exact v3.6.1 generator source was not recoverable in this session; v3.7.0 is explicitly derived from the maintained repository collector, not claimed to be a byte-for-byte extension of that richer external generator. It keeps three bounded boot slots, uses a separate Download root, defers heavyweight producers for boot 2's first 90 seconds, and adds an optional bounded, registered input/window incident child for an actual reproduced shade-dependent failure. Pending APK pins are never substituted with historical artefacts. No physical pass implied. See the module START-HERE and TEST-MATRIX.
 
+## Independent review corrective pass
+
+Generic HOME input yields new Maps acquisition but does not cancel an existing preparation before the ensuing same-source click can join it. A joined transaction uses explicit ownership rather than callback count. Explicit departure, incompatible source, dismissal and screen-off remain cancellation boundaries. No deadline extension. Browser diagnostic tests assert ordered semantic receipts and common attempt ID. Auxio companion now rejects missing/overlong/restored preparation deadlines and always finishes on service refusal. CI and physical qualification outstanding.
+
 ## Not yet complete
 
 command acknowledgement, diagnostics and final paired artefacts remain open. Cold bind cause, native black-map cause and transient input interception remain evidence-gated. Do not treat this first slice as a stable candidate. No claim of audible or physical acceptance.

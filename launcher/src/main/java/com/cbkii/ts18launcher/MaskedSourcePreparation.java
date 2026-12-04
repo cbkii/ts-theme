@@ -29,7 +29,8 @@ final class MaskedSourcePreparation {
     private long deadline;
     private int sourceTask;
     private volatile boolean ended, cancelRequested, mapParked;
-    private boolean automatic;
+    private enum Authority { AUTOMATIC, USER_JOINED, CANCELLED }
+    private volatile Authority authority = Authority.USER_JOINED;
     private boolean dispatched, restoring, launchInFlight, presentationLeased;
 
     MaskedSourcePreparation(Activity home, StartupReadinessCoordinator.LoaderUi loader,
@@ -38,7 +39,7 @@ final class MaskedSourcePreparation {
     }
 
     /** An automatic (not user-requested) transaction: it must not take focus from a focused map. */
-    void automatic() { automatic = true; }
+    void automatic() { authority = Authority.AUTOMATIC; }
 
     void begin(String packageName, long until, Consumer<Boolean> done) {
         completions.add(done); pkg = packageName;
@@ -94,7 +95,7 @@ final class MaskedSourcePreparation {
                         postLaunchFailed(); return;
                     }
                     // The driver is using the map: automatic preparation waits for a later epoch.
-                    if (automatic) { postLaunchFailed(); return; }
+                    if (authority != Authority.USER_JOINED) { postLaunchFailed(); return; }
                     NavigationHelperResult parked = RootTaskSession.get(home).runCurrent(deadline,
                             "return-home", user(), "app.organicmaps.incar", Integer.toString(before.taskId),
                             home.getPackageName(), Integer.toString(home.getTaskId()));
@@ -208,18 +209,22 @@ final class MaskedSourcePreparation {
     boolean launchAdmittedOrUncertain() { return dispatched; }
 
     boolean serves(String packageName) { return !ended && !cancelRequested && packageName.equals(pkg); }
-    // A genuine operator interaction wins over passive preparation. Once an explicit
-    // request has joined this transaction, the existing deadline still owns it.
-    void yieldToOperator() {
-        if (automatic && completions.size() == 1) cancel();
+    // ACTION_DOWN is not an action selection. Keep the already admitted preparation
+    // available for the subsequent same-source click. External navigation, dismissal,
+    // screen-off and incompatible explicit source requests cancel separately.
+    void join(Consumer<Boolean> callback) {
+        if (!ended && !cancelRequested) {
+            authority = Authority.USER_JOINED;
+            completions.add(callback);
+        }
     }
-    void join(Consumer<Boolean> callback) { if (!ended) completions.add(callback); }
 
     private void postLaunchFailed() { main.post(() -> { launchInFlight = false; cleanupAfterLaunch(); }); }
 
     void cancel() {
         if (ended) return;
         cancelRequested = true;
+        authority = Authority.CANCELLED;
         // Keep the mask until an in-flight launch has reached its bounded outcome.
         if (launchInFlight) return;
         if (restoring) return;

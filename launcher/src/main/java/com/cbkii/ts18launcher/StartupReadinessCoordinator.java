@@ -333,7 +333,8 @@ final class StartupReadinessCoordinator {
         // Only actual input dispatch or an explicit UI action reaches this method.
         yielded = true;
         if (navigation != null) navigation.cancelAutomaticColdStart();
-        if (staging != null) staging.yieldToOperator();
+        // Do not cancel the existing service-only transaction on ACTION_DOWN;
+        // the click may join it. Explicit departure/source changes own cancellation.
         StartupTimeline.mark("home.first_input");
     }
     void noteExternalNavigation() {
