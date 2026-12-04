@@ -31,6 +31,8 @@ final class MaskedSourcePreparation {
     private volatile boolean ended, cancelRequested, mapParked;
     private enum Authority { AUTOMATIC, USER_JOINED, CANCELLED }
     private volatile Authority authority = Authority.USER_JOINED;
+    private volatile boolean operatorInput;
+    private boolean awaitingOperator;
     private boolean dispatched, restoring, launchInFlight, presentationLeased;
 
     MaskedSourcePreparation(Activity home, StartupReadinessCoordinator.LoaderUi loader,
@@ -74,7 +76,9 @@ final class MaskedSourcePreparation {
     }
 
     private void awaitNavigation() {
-        if (ended) return;
+        if (ended || cancelRequested) return;
+        if (passiveYielded()) { awaitingOperator = true; return; }
+        awaitingOperator = false;
         // Do not cancel/replay an already accepted map transaction to get a staging slot.
         if (navigation != null && navigation.busy()) {
             main.postDelayed(this::awaitNavigation, 250L); return;
@@ -84,9 +88,11 @@ final class MaskedSourcePreparation {
         loader.mask(true);
         loader.whenMaskDrawn(() -> {
             if (ended || !loader.ownsMask() || !loader.canMask()) { finish(false); return; }
+            if (passiveYielded()) { deferPassiveAdmission(); return; }
             launchInFlight = true;
             io.execute(() -> {
                 if (ended || cancelRequested) { postLaunchFailed(); return; }
+                if (passiveYielded()) { main.post(this::deferPassiveAdmission); return; }
                 NavigationHelperResult before = observe(deadline);
                 if (!valid(before)) { postLaunchFailed(); return; }
                 if (before.taskId != home.getTaskId()) {
@@ -105,6 +111,7 @@ final class MaskedSourcePreparation {
                 if (ended || cancelRequested || !StartupMaskFocus.validTitle(StartupMaskFocus.activeTitle)) {
                     postLaunchFailed(); return;
                 }
+                if (passiveYielded()) { main.post(this::deferPassiveAdmission); return; }
                 NavigationRootHelper helper = new NavigationRootHelper(home);
                 helper.setDeadline(deadline);
                 NavigationHelperResult launch = helper.run("startup-source", pkg, launchEntry,
@@ -212,10 +219,25 @@ final class MaskedSourcePreparation {
     // ACTION_DOWN is not an action selection. Keep the already admitted preparation
     // available for the subsequent same-source click. External navigation, dismissal,
     // screen-off and incompatible explicit source requests cancel separately.
+    void noteOperatorInput() { operatorInput = true; }
+    private boolean passiveYielded() { return operatorInput && authority == Authority.AUTOMATIC; }
+
+    private void deferPassiveAdmission() {
+        launchInFlight = false;
+        if (ended) return;
+        if (cancelRequested) { cleanupAfterLaunch(); return; }
+        // No source launch was admitted. Release the opaque mask while waiting for
+        // an actual same-source action; the original deadline still owns cleanup.
+        loader.hide();
+        awaitingOperator = true;
+        if (!passiveYielded()) awaitNavigation();
+    }
+
     void join(Consumer<Boolean> callback) {
         if (!ended && !cancelRequested) {
             authority = Authority.USER_JOINED;
             completions.add(callback);
+            if (awaitingOperator) awaitNavigation();
         }
     }
 

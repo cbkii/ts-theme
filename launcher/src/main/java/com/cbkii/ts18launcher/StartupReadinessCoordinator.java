@@ -334,7 +334,8 @@ final class StartupReadinessCoordinator {
         yielded = true;
         if (navigation != null) navigation.cancelAutomaticColdStart();
         // Do not cancel the existing service-only transaction on ACTION_DOWN;
-        // the click may join it. Explicit departure/source changes own cancellation.
+        // the click may join it. Suspend only an unadmitted passive launch.
+        if (staging != null) staging.noteOperatorInput();
         StartupTimeline.mark("home.first_input");
     }
     void noteExternalNavigation() {
