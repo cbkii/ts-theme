@@ -64,6 +64,10 @@ Automatic consent expires after eight seconds or acquisition-window end; duplica
 
 The collector exports its build provenance, separate per-dump monotonic timestamps and payload-cap metadata independent of producer exit status. Focused input follow-up keeps the initial 90-second observation, then captures current APK/module identities in the same registered child (145-second outer bound). Current Android user must be successfully established; no guessed user zero. The prior externally generated v3.6.1 source was not found in the inspected file scope. Native/input defect qualification is still physical.
 
+## API29 overlay qualification contract
+
+Validate at `61a89f4` passed source, build, lint and unit tests but failed an obsolete pixel assertion that required the foreign Activity's status-bar background to remain black. The production mask has deliberately been bounded to HOME's actual safe area since b708a1a5; it must not paint or intercept OEM system bars. Preserve the full in-area 12-frame opacity checks, qualify actual attached View geometry, save each frame before checking it, and require a bright visible fixture after mask removal as a negative control. This is an instrumentation-only correction, not a SystemUI or production-mask change. The original failed artefact contains before-launch.png only; the failed frame was not saved. Physical SystemUI clock/input acceptance still requires the device. Final-head CI required.
+
 ## Not yet complete
 
 command acknowledgement, diagnostics and final paired artefacts remain open. Cold bind cause, native black-map cause and transient input interception remain evidence-gated. Do not treat this first slice as a stable candidate. No claim of audible or physical acceptance.

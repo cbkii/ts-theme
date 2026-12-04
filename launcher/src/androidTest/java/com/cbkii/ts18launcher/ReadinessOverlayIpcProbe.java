@@ -22,6 +22,8 @@ final class ReadinessOverlayIpcProbe {
         File output = new File(test.getTargetContext().getExternalFilesDir(null), "readiness-overlay");
         check(output.isDirectory() || output.mkdirs(), "frame directory unavailable");
         boolean[] fixtureStarted = { false };
+        java.lang.reflect.Field maskField = StartupReadinessLoader.class.getDeclaredField("mask");
+        maskField.setAccessible(true);
         try {
             test.runOnMainSync(() -> {
                 check(StartupMaskFocus.activeTitle.isEmpty(), "production mask is active; probe cannot take ownership");
@@ -37,6 +39,8 @@ final class ReadinessOverlayIpcProbe {
                 loader[0].whenMaskDrawn(drawn::countDown);
             });
             check(drawn.await(5, TimeUnit.SECONDS), "opaque frame was not drawn");
+            android.view.View mask = (android.view.View) maskField.get(loader[0]);
+            verifySafeArea(test, mask, area);
             sample(test, output, "before-launch.png", area);
             android.content.ComponentName fixture = new android.content.ComponentName(
                     "com.cbkii.ts18launcher.test", MaskFixtureActivity.class.getName());
@@ -46,15 +50,36 @@ final class ReadinessOverlayIpcProbe {
             check(startAndVerify(test, fixture) != home.getTaskId(), "fixture reused the HOME task");
             for (int frame = 0; frame < 12; frame++) {
                 SystemClock.sleep(50);
-                sample(test, output, frame == 0 ? "launch.png" : frame == 11 ? "background.png" : null, area);
+                verifySafeArea(test, mask, area);
+                sample(test, output, String.format(java.util.Locale.ROOT, "covered-%02d.png", frame), area);
             }
+            // Negative control: the independent fixture really is visible without the
+            // mask. Do not mistake a black source or a failed launch for opaque coverage.
+            test.runOnMainSync(() -> loader[0].hideMask());
+            long revealUntil = SystemClock.elapsedRealtime() + 2000L;
+            boolean revealed = false;
+            do {
+                Bitmap frame = test.getUiAutomation().takeScreenshot();
+                if (frame != null) try {
+                    revealed = (frame.getPixel(area[0] + area[2] / 4, area[1] + area[3] / 3)
+                            & 0x00ffffff) == 0x00ff00ff;
+                    if (revealed) saveFrame(output, "fixture-unmasked.png", frame);
+                } finally { frame.recycle(); }
+                if (!revealed) SystemClock.sleep(50L);
+            } while (!revealed && SystemClock.elapsedRealtime() < revealUntil);
+            check(revealed, "bright fixture was not visible after mask removal");
+            test.runOnMainSync(() -> loader[0].showMask());
+            CountDownLatch redrawn = new CountDownLatch(1);
+            test.runOnMainSync(() -> loader[0].whenMaskDrawn(redrawn::countDown));
+            check(redrawn.await(5, TimeUnit.SECONDS), "mask did not redraw for HOME return");
+            verifySafeArea(test, mask, area);
             check(startAndVerify(test, new android.content.ComponentName(test.getTargetContext(), LauncherActivity.class))
                     == home.getTaskId(), "HOME task was replaced");
             test.waitForIdleSync();
             sample(test, output, "home-restored.png", area);
             test.runOnMainSync(() -> loader[0].hide());
             check(StartupMaskFocus.activeTitle.isEmpty(), "mask capability leaked");
-            return "PASS API29 opaque draw before cross-UID splash, 12 covered frames, HOME and cleanup";
+            return "PASS API29 opaque draw before cross-UID splash, 12 covered frames, safe-area geometry, visible negative control, HOME and cleanup";
         } finally {
             try {
                 if (fixtureStarted[0]) {
@@ -134,21 +159,41 @@ final class ReadinessOverlayIpcProbe {
         }
     }
 
+    private static void verifySafeArea(Instrumentation test, android.view.View mask, int[] area) {
+        test.runOnMainSync(() -> {
+            int[] origin = new int[2];
+            mask.getLocationOnScreen(origin);
+            check(mask.isAttachedToWindow() && mask.isShown(), "mask not attached/visible");
+            check(origin[0] == area[0] && origin[1] == area[1]
+                            && mask.getWidth() == area[2] && mask.getHeight() == area[3],
+                    "actual overlay frame escaped the measured HOME safe area: "
+                            + java.util.Arrays.toString(origin) + " "
+                            + mask.getWidth() + "x" + mask.getHeight()
+                            + " expected " + java.util.Arrays.toString(area));
+        });
+    }
+
+    private static void saveFrame(File output, String name, Bitmap frame) throws Exception {
+        try (FileOutputStream stream = new FileOutputStream(new File(output, name))) {
+            check(frame.compress(Bitmap.CompressFormat.PNG, 100, stream), "frame export failed");
+        }
+    }
+
     private static void sample(Instrumentation test, File output, String name, int[] area) throws Exception {
         Bitmap frame = test.getUiAutomation().takeScreenshot();
         check(frame != null && area[2] > 0 && area[3] > 0, "frame unavailable");
         try {
+            // Preserve evidence even if a pixel assertion fails.
+            if (name != null) saveFrame(output, name, frame);
             // Avoid the spinner and cancel affordance; the rest of the mask must be opaque black.
             for (int x : new int[] {20, 35, 65, 80}) for (int y : new int[] {20, 35, 65}) {
                 int pixel = frame.getPixel(area[0] + area[2] * x / 100, area[1] + area[3] * y / 100);
                 check((pixel & 0x00ffffff) == 0, "foreign splash visible under mask: " + Integer.toHexString(pixel));
             }
-            // The bright fixture must not tint the app-drawn strip behind SystemUI's status icons.
-            if (area[1] > 2) check((frame.getPixel(frame.getWidth() / 2, area[1] / 2) & 0x00ffffff) == 0,
-                    "foreign status-bar background escaped the underlay");
-            if (name != null) try (FileOutputStream stream = new FileOutputStream(new File(output, name))) {
-                check(frame.compress(Bitmap.CompressFormat.PNG, 100, stream), "frame export failed");
-            }
+            // System bars are outside the app-owned safe area. Their background
+            // belongs to the foreground Activity/SystemUI, not the opaque mask.
+            // verifySafeArea checks real attached geometry; retain full screenshots
+            // (including the bars) rather than require a foreign bar to be black.
         } finally { frame.recycle(); }
     }
     private static void check(boolean ok, String reason) { if (!ok) throw new AssertionError(reason); }
