@@ -71,11 +71,11 @@ class CompactStartupClient {static void suppressForBoot(android.app.Activity a){
 static CompactStartupClient latest;static Snapshot next=Snapshot.known();
 static final class Snapshot {final boolean compatible,enabled,rendererReady,consentKnown,providerAvailable;boolean acquisitionEnded;final int task;final int pid=1,activityInstance=1;static boolean fresh=true;
 Snapshot(boolean c,boolean e,boolean r,int t){compatible=c;consentKnown=c;providerAvailable=c;enabled=e;rendererReady=r;task=t;acquisitionEnded=false;}
-boolean surfaceMatches(int w,int h){return rendererReady;} boolean freshFor(Snapshot prior,long at,boolean resized){return at<0||fresh;} static Snapshot unknown(){return new Snapshot(false,false,false,-1);}static Snapshot known(){return new Snapshot(true,true,true,42);}}
+long automaticExpiry(){return consentKnown&&enabled?Long.MAX_VALUE:-1L;}boolean allowsAutomatic(long now){return consentKnown&&enabled&&!acquisitionEnded;}boolean surfaceMatches(int w,int h){return rendererReady;} boolean freshFor(Snapshot prior,long at,boolean resized){return at<0||fresh;} static Snapshot unknown(){return new Snapshot(false,false,false,-1);}static Snapshot known(){return new Snapshot(true,true,true,42);}}
 private final java.util.function.Consumer<Snapshot> callback;
 CompactStartupClient(android.app.Activity a,java.util.function.Consumer<Snapshot> c){callback=c;latest=this;}
 java.util.function.IntConsumer homeReturn;static void back(int task){latest.homeReturn.accept(task);}
-static void deliver(){if(next!=null)latest.callback.accept(next);}void setHomeReturnCallback(java.util.function.IntConsumer cb){homeReturn=cb;} void watch(){}void refresh(){}void suspendPolling(){}void close(){}
+static void deliver(){if(next!=null)latest.callback.accept(next);}void setHomeReturnCallback(java.util.function.IntConsumer cb){homeReturn=cb;} void watch(){}void watch(boolean newAdmission){}void refresh(){}void suspendPolling(){}void close(){}
 }
 class HomeNavigationSurfacePolicy {static final String NATIVE_WINDOW="native",FULLSCREEN="full";
 static String mode(android.app.Activity a){return NATIVE_WINDOW;}}

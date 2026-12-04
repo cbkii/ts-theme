@@ -53,6 +53,12 @@ final class CompactStartupClient {
                     && (!presentationRequired || presented && presentationGeneration >= 0);
         }
 
+        long automaticExpiry() {
+            return consentKnown && enabled && !acquisitionEnded && sampledAt >= 0L
+                    ? sampledAt + 8000L : -1L;
+        }
+        boolean allowsAutomatic(long now) { return sampledAt <= now && now < automaticExpiry(); }
+
         boolean sameHost(Snapshot other) {
             return other != null && pid > 0 && other.pid == pid
                     && activityInstance != -1 && other.activityInstance == activityInstance;
@@ -80,7 +86,7 @@ final class CompactStartupClient {
         Snapshot ended() { return new Snapshot(compatible, enabled, rendererReady, task, width, height, true, consentOnly, consentKnown,
                 pid, activityInstance, sampledAt, presentationRequired, presented, presentationGeneration); }
         static Snapshot consent(boolean enabled) { return new Snapshot(true, enabled, false, -1, -1, -1, false, true, true,
-                -1, -1, -1L, false, false, -1L); }
+                -1, -1, SystemClock.elapsedRealtime(), false, false, -1L); }
         static Snapshot unknown() { return new Snapshot(false, false, false, -1); }
     }
     private final Context context;
@@ -184,15 +190,18 @@ final class CompactStartupClient {
         } catch (RuntimeException unavailable) { return false; }
     }
 
-    void watch() {
+    void watch() { watch(false); }
+    void watch(boolean newAdmission) {
         if (closed) return;
+        boolean wasSuspended = suspended;
         suspended = false;
-        // Coalesce overlapping HOME/boot/unlock edges without moving the deadline.
-        if (SystemClock.elapsedRealtime() >= until) {
-            until = SystemClock.elapsedRealtime() + 45000L;
+        long now = SystemClock.elapsedRealtime();
+        // Visibility/readiness refreshes cannot renew an expired acquisition window.
+        if (until == 0L || newAdmission && now >= until) {
+            until = now + 45000L;
             failures = 0;
-        }
-        refresh();
+            refresh();
+        } else if ((newAdmission || wasSuspended) && now < until) refresh();
     }
     void refresh() {
         if (closed) return;
@@ -340,7 +349,7 @@ final class CompactStartupClient {
         long delay = CompactStartupPollPolicy.delayMs(snapshot.compatible, snapshot.consentOnly, snapshot.rendererReady, failures);
         // The time limit bounds automatic polling. Authenticated lifecycle/preference
         // invalidations remain live after it so disabling startup or losing a surface is seen.
-        if (dirty) main.post(this::refresh);
+        if (dirty && !suspended) main.post(this::refresh);
         else if (!suspended && delay >= 0L && SystemClock.elapsedRealtime() < until)
             main.postDelayed(poll, Math.min(until - SystemClock.elapsedRealtime(), delay));
     }

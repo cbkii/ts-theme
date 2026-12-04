@@ -589,6 +589,7 @@ launch_freeform_once() {
   cold_flags=0x10000000
   [ "$COLD_POLICY" != automatic ] || cold_flags=0x10040000
   if [ "$direct_options" = 1 ]; then
+    check_automatic_dispatch
     bounded am start --user "$ANDROID_USER" --display 0 --windowingMode "$cold_mode" \
       -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
       -f "$cold_flags" -n "$component" >"$LAUNCH_OUTPUT" 2>&1
@@ -602,6 +603,7 @@ launch_freeform_once() {
     fi
   fi
   if [ "$direct_options" = 0 ]; then
+    check_automatic_dispatch
     bounded am start --user "$ANDROID_USER" \
       -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
       -f "$cold_flags" -n "$component" >"$LAUNCH_OUTPUT" 2>&1
@@ -619,7 +621,23 @@ launch_claim_path() {
   launch_marker="$ROOT_DIR/launch-$ANDROID_USER-$PKG-$current_boot"
 }
 
+automatic_receipt_current() {
+  [ "$COLD_POLICY" = automatic ] || return 0
+  case "${TS18_CONSENT_UNTIL_S:-}" in ''|*[!0-9]*) return 1;; esac
+  read -r consent_uptime _ < /proc/uptime || return 1
+  [ "${consent_uptime%%.*}" -lt "$TS18_CONSENT_UNTIL_S" ]
+}
+
+check_automatic_dispatch() {
+  if ! automatic_receipt_current; then
+    clear_launch_claim
+    clear_automatic_refusal
+    fail AUTOSTART_DISABLED_OR_UNAVAILABLE "consent_expired_before_dispatch"
+  fi
+}
+
 claim_cold_launch() {
+  automatic_receipt_current || fail AUTOSTART_DISABLED_OR_UNAVAILABLE "consent_expired_before_claim"
   [ "$COLD_POLICY" != deny ] || fail AUTOSTART_DISABLED_OR_UNAVAILABLE
   launch_claim_path || fail LAUNCH_MARKER_FAILED
   # Changing runtime storage on upgrade must not forget an accepted/uncertain
@@ -1185,6 +1203,7 @@ case "$action" in
           native_launch_supported || fail FULLSCREEN_LAUNCH_UNSUPPORTED
           claim_cold_launch
           journal_launch dispatching
+          check_automatic_dispatch
           bounded am start --user "$ANDROID_USER" --display 0 --windowingMode 1 \
             -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
             -f 0x10000000 -n "$cold_component" >"$LAUNCH_OUTPUT" 2>&1

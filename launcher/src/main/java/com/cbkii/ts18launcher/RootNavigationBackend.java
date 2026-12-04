@@ -22,6 +22,9 @@ abstract class RootNavigationBackend implements NavigationSurfaceBackend {
     private long runningDeadline;
 
     @Override public void setColdLaunchPolicy(String policy) { helper.setColdLaunchPolicy(policy); }
+    @Override public void setColdLaunchPolicy(String policy, long consentUntil) {
+        helper.setColdLaunchPolicy(policy, consentUntil);
+    }
     @Override public void setPresentationEpoch(long epoch) { helper.setPresentationEpoch(epoch); }
 
     @Override public void setDeadline(long deadline) { requestedDeadline = deadline; }

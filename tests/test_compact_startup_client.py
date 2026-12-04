@@ -63,7 +63,7 @@ var prior=new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,81,100,t
 var stale=new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,81,101,true,true,4);
 var newFrame=new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,81,120,true,true,5);
 var newHost=new CompactStartupClient.Snapshot(true,true,true,42,600,300,7,82,120,true,true,1);
-check(!prior.freshFor(prior,101,false));
+check(!prior.freshFor(prior,101,false));check(prior.allowsAutomatic(100));check(!prior.allowsAutomatic(8100));check(!prior.ended().allowsAutomatic(101));check(!prior.withoutConsent().allowsAutomatic(101));
 check(!stale.freshFor(prior,101,true));check(stale.freshFor(prior,101,false));
 check(newFrame.freshFor(prior,101,true));check(newHost.freshFor(prior,101,true));
 var invalidated=prior.withoutConsent();check(!invalidated.consentKnown&&invalidated.providerAvailable&&invalidated.surfaceMatches(640,360));
@@ -117,7 +117,7 @@ for(int n=0;n<3;n++){
 // The actual client must publish a finite terminal state, even with no more lifecycle events.
 Handler originalHandler=Messenger.handler;boolean[] ended={false};CompactStartupClient terminal=new CompactStartupClient(new Context(),s->ended[0]=s.acquisitionEnded);
 var terminalUntil=CompactStartupClient.class.getDeclaredField("until");terminalUntil.setAccessible(true);terminalUntil.setLong(terminal,SystemClock.now+1);
-schedule.invoke(terminal,CompactStartupClient.Snapshot.unknown());Handler.until(SystemClock.now+2);check(ended[0]);terminal.close();Messenger.handler=originalHandler;
+schedule.invoke(terminal,CompactStartupClient.Snapshot.unknown());Handler.until(SystemClock.now+2);check(ended[0]);long expiredWindow=terminalUntil.getLong(terminal);terminal.watch();check(terminalUntil.getLong(terminal)==expiredWindow);terminal.close();Messenger.handler=originalHandler;
 d.close();d.close();
 // Real client: registered provider returns no cursor, authenticated cold preference
 // can admit one launch but supplies neither a task nor a renderer; OFF remains OFF.

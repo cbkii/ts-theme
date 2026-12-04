@@ -156,9 +156,9 @@ final class NavigationWindowController {
         String policy = explicitRequestActive() ? "manual"
                 : !NavigationProvider.ORGANIC_MAPS_INCAR.equals(selectedPackage()) ? "manual"
                 : !automaticColdYielded && CompactStartupClient.automaticAllowed(activity)
-                        && compactSnapshot.consentKnown && compactSnapshot.enabled
+                        && compactSnapshot.allowsAutomatic(SystemClock.elapsedRealtime())
                     ? "automatic" : "deny";
-        backend.setColdLaunchPolicy(policy);
+        backend.setColdLaunchPolicy(policy, compactSnapshot.automaticExpiry());
     }
 
     /** Release a renderer-only wait to the existing media lane, then allow compact reconciliation. */
@@ -359,7 +359,7 @@ final class NavigationWindowController {
         focusGeneration++; pendingDeparture = false;
         if (state == State.FULLSCREEN_HANDOFF) { state = State.IDLE; needsValidation = true; }
         NavigationWindowBounds measured = panel.currentBounds(); if (measured != null) bounds = measured;
-        compactStartup.watch();
+        compactStartup.watch(newHome);
         reconcile(false);
     }
 
@@ -560,7 +560,7 @@ final class NavigationWindowController {
             else startVerify(configuredPackage, component, target, activeTaskId);
         } else {
             if (NavigationProvider.ORGANIC_MAPS_INCAR.equals(configuredPackage) && pendingExplicitRequest == 0
-                    && (automaticColdYielded || !compactResolved || !compactSnapshot.enabled
+                    && (automaticColdYielded || !compactSnapshot.allowsAutomatic(SystemClock.elapsedRealtime())
                         || !CompactStartupClient.automaticAllowed(activity))) {
                 // Admission policy applies to task creation, never to read-only adoption of an
                 // existing manually opened task. Unknown cannot dispatch a known-denied launch.
@@ -584,7 +584,9 @@ final class NavigationWindowController {
                 }
                 panel.showStarting(label(configuredPackage), !compactResolved
                         ? "Waiting for Maps startup preference"
-                        : !compactSnapshot.enabled ? "Maps automatic startup disabled" : "Waiting for HOME admission");
+                        : !compactSnapshot.enabled ? "Maps automatic startup disabled"
+                        : !compactSnapshot.allowsAutomatic(SystemClock.elapsedRealtime()) ? "Maps startup permission expired · Retry"
+                        : "Waiting for HOME admission");
                 return;
             }
             startPresent(configuredPackage, component, target, -1);

@@ -35,9 +35,19 @@ final class NavigationRootHelper {
         presentationEpoch = epoch;
         RootTaskSession.get(context).epoch(epoch);
     }
-    private volatile String coldPolicy = "manual";
-    void setColdLaunchPolicy(String policy) {
-        coldPolicy = "automatic".equals(policy) || "manual".equals(policy) ? policy : "deny";
+    private static final class ColdAdmission {
+        final String policy;
+        final long until;
+        ColdAdmission(String policy, long until) { this.policy = policy; this.until = until; }
+    }
+    private volatile ColdAdmission coldAdmission = new ColdAdmission("manual", -1L);
+    private long dispatchedConsentUntil = -1L;
+    void setColdLaunchPolicy(String policy) { setColdLaunchPolicy(policy, -1L); }
+    void setColdLaunchPolicy(String policy, long consentUntil) {
+        ColdAdmission previous = coldAdmission;
+        String normalized = "automatic".equals(policy) || "manual".equals(policy) ? policy : "deny";
+        if (!previous.policy.equals(normalized) || previous.until != consentUntil)
+            coldAdmission = new ColdAdmission(normalized, consentUntil);
     }
     /**
      * The policy as of the moment the helper is spawned, not as of when it was last set. An
@@ -52,8 +62,11 @@ final class NavigationRootHelper {
     private Object automaticLaunchClaim;
 
     String dispatchColdPolicy() {
-        String policy = coldPolicy;
+        ColdAdmission receipt = coldAdmission;
+        String policy = receipt.policy;
+        dispatchedConsentUntil = -1L;
         if (!"automatic".equals(policy)) return policy;
+        if (android.os.SystemClock.elapsedRealtime() >= receipt.until) return "deny";
         // Process-local claim prevents parallel automatic dispatch. The per-boot journal
         // independently protects accepted or uncertain Android task launches.
         Object claim = com.cbkii.ts18launcher.navigation.NavigationAutomaticAdmission.tryAcquire();
@@ -61,12 +74,14 @@ final class NavigationRootHelper {
             MediaEventTrace.record("compact-startup", "dispatch-already-in-flight", "");
             return "deny";
         }
-        if (!admission.test(context)) {
+        if (!admission.test(context) || coldAdmission != receipt
+                || android.os.SystemClock.elapsedRealtime() >= receipt.until) {
             com.cbkii.ts18launcher.navigation.NavigationAutomaticAdmission.release(claim);
             MediaEventTrace.record("compact-startup", "dispatch-readmission-denied", "");
             return "deny";
         }
         automaticLaunchClaim = claim;
+        dispatchedConsentUntil = receipt.until;
         return policy;
     }
 
@@ -134,6 +149,7 @@ final class NavigationRootHelper {
                 .append(" TS18_STAGE_UNTIL=").append(deadline)
                 .append(" TS18_MASK_TITLE=").append(singleQuote(StartupMaskFocus.activeTitle))
                 .append(" TS18_COLD_POLICY=").append(dispatchColdPolicy())
+                .append(" TS18_CONSENT_UNTIL_S=").append(dispatchedConsentUntil / 1000L)
                 .append(" TS18_METHOD=").append(TestingProfiles.navigation(context))
                 .append(" TS18_TRANSITION=").append(TestingProfiles.transition(context))
                 .append(" /system/bin/sh ").append(singleQuote(rootHelper)).append(' ').append(action)
