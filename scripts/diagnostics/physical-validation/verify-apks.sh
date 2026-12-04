@@ -1,7 +1,7 @@
 #!/system/bin/sh
 MODDIR=${0%/*}; . "$MODDIR/lib.sh"
 OUT=$1
-case "$OUT" in /storage/emulated/0/Download/TS18-Validation-v3.6.0/boot-*|/sdcard/Download/TS18-Validation-v3.6.0/boot-*|/mnt/user/0/primary/Download/TS18-Validation-v3.6.0/boot-*) ;; *) exit 2;; esac
+case "$OUT" in /storage/emulated/0/Download/TS18-Validation-v3.7.0/boot-*|/sdcard/Download/TS18-Validation-v3.7.0/boot-*|/mnt/user/0/primary/Download/TS18-Validation-v3.7.0/boot-*) ;; *) exit 2;; esac
 # An operator may supply the final consolidated selection as DATA in Download.
 # It is never sourced/executed, and only the three exact package names are accepted.
 selection="$MODDIR/expected-apks.tsv"

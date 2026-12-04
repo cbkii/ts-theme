@@ -1,6 +1,6 @@
 #!/system/bin/sh
 MODDIR=${0%/*}; . "$MODDIR/lib.sh"
-echo 'TS18 Execution Preflight v3.6.0 — STATUS ONLY'
+echo 'TS18 Execution Preflight v3.7.0 — STATUS ONLY'
 BOOTID=$(b cat /proc/sys/kernel/random/boot_id 2>/dev/null)
 ROOT=$(download_probe "$BOOTID") || { echo 'Download not yet proven in this caller namespace; no capture started by Action.'; exit 0; }
 [ ! -f "$ROOT/.campaign-state" ] || { printf 'Latest boot | attempts committed: '; b cat "$ROOT/.campaign-state"; }

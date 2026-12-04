@@ -1,9 +1,11 @@
 #!/system/bin/sh
-# TS18 v3.6.0: persistent runtime writes ONLY beneath a dynamically verified Download mount.
+# TS18 v3.7.0: persistent runtime writes ONLY beneath a dynamically verified Download mount.
 MODDIR=${0%/*}; . "$MODDIR/lib.sh"
 PHASE=${1:-late_start}
 FOLLOWUP=no
-[ "$PHASE" != followup ] || FOLLOWUP=yes
+case "$PHASE" in followup|followup-input) FOLLOWUP=yes;; esac
+INPUT_FOLLOWUP=no
+[ "$PHASE" != followup-input ] || INPUT_FOLLOWUP=yes
 [ -x "$BB" ] || exit 0
 BOOTID=$(b cat /proc/sys/kernel/random/boot_id 2>/dev/null)
 case "$BOOTID" in ''|*[!a-f0-9-]*) exit 0;; esac
@@ -91,7 +93,10 @@ export RUN_BUDGET_BYTES
 MAIN="$$:$(token $$)"
 printf '%s\n' $((START+370)) > "$CONTROL/deadline"
 job "$MODDIR/guard.sh" "$CONTROL" "$MAIN"
-TASKLOG=''; FRAMELOG=''; OBSERVER=''; LOG=''; HOMELOG=''; VIDEO=''; SNAP=''; PREFLIGHT=''
+TASKLOG=''; FRAMELOG=''; OBSERVER=''; LOG=''; HOMELOG=''; VIDEO=''; SNAP=''; PREFLIGHT=''; INPUTJOB=''
+RUN_SECONDS=295
+[ "$INPUT_FOLLOWUP" != yes ] || RUN_SECONDS=105
+LATE_SNAPSHOTS=no
 HIST_HOME=''; OBS_HOME=''; PROFILE=2; VTRIES=0; MAX_VIDEO=0; VFAILED=0; VGOOD=0; VLAST=0
 VFILE=''; VSTART=0; VLEN=0; SHOTS=0
 LOGTRIES=0; FRAMETRIES=0; TASKTRIES=0; NEXT_VIDEO=0; NEXT_BUDGET=0; NEXT_SHOT=0
@@ -119,7 +124,9 @@ start_tasks() {
   event TASK_EVENTS_START "stream=$TASKTRIES buffer=events"
 }
 start_observers() {
-  job "$MODDIR/observer.sh" "$OUT"; OBSERVER=$JT; register observer "$JT"
+  if [ "$LATE_SNAPSHOTS" != yes ] && [ "$INPUT_FOLLOWUP" != yes ]; then
+    job "$MODDIR/observer.sh" "$OUT"; OBSERVER=$JT; register observer "$JT"
+  fi
   if [ -x /system/bin/logcat ]; then
     job "$MODDIR/stream.sh" "$OUT/home-events.log" 65536 home
     HOMELOG=$JT; register home "$JT"
@@ -154,10 +161,10 @@ close_video() {
 }
 stop_observers() {
   : > "$OUT/STOP"
-  for id in "$OBSERVER" "$LOG" "$HOMELOG" "$FRAMELOG" "$TASKLOG" "$SNAP" "$PREFLIGHT"; do signal_job "$id" TERM; done
+  for id in "$OBSERVER" "$LOG" "$HOMELOG" "$FRAMELOG" "$TASKLOG" "$SNAP" "$PREFLIGHT" "$INPUTJOB"; do signal_job "$id" TERM; done
   close_video
-  for id in "$OBSERVER" "$LOG" "$HOMELOG" "$FRAMELOG" "$TASKLOG" "$SNAP" "$PREFLIGHT"; do stop_job "$id" TERM; done
-  TASKLOG=''; FRAMELOG=''; OBSERVER=''; LOG=''; HOMELOG=''; SNAP=''; PREFLIGHT=''
+  for id in "$OBSERVER" "$LOG" "$HOMELOG" "$FRAMELOG" "$TASKLOG" "$SNAP" "$PREFLIGHT" "$INPUTJOB"; do stop_job "$id" TERM; done
+  TASKLOG=''; FRAMELOG=''; OBSERVER=''; LOG=''; HOMELOG=''; SNAP=''; PREFLIGHT=''; INPUTJOB=''
 }
 seal() {
   (cd "$OUT" && b find . -type f ! -path './.control/*' ! -name MANIFEST.sha256 ! -name manifest-check.txt | b sort | while IFS= read -r f; do b sha256sum "$f" || exit 1; done) > "$OUT/MANIFEST.sha256"
@@ -177,6 +184,8 @@ finish() {
     printf 'status=COMPLETED_SCOPE per_probe_results=preflight/CAPABILITY_MATRIX.tsv\n' > "$OUT/PREFLIGHT-STATUS.txt"
   elif [ -s "$OUT/preflight/PROBE_RUN.txt" ]; then
     printf 'status=INCOMPLETE reason=preflight_interrupted_or_failed\n' > "$OUT/PREFLIGHT-STATUS.txt"
+  elif [ "$INPUT_FOLLOWUP" = yes ]; then
+    printf 'status=NOT_RUN reason=focused_input_followup\n' > "$OUT/PREFLIGHT-STATUS.txt"
   else
     printf 'status=BLOCKED reason=preflight_not_produced\n' > "$OUT/PREFLIGHT-STATUS.txt"
   fi
@@ -190,7 +199,7 @@ finish() {
   b sh "$MODDIR/ai-summary.sh" "$OUT" "$count" >/dev/null 2>&1 || status AI_SUMMARY WARN "event index generator failed"
   used=$(b du -sk "$OUT" 2>/dev/null | b awk '{print $1+0}')
   {
-    printf 'module=3.6.0\nboot_id=%s\nattempt=%s/3\nphase=%s\nstart_uptime=%s\nstop_uptime=%s\nreason=%s\n' "$BOOTID" "$count" "$PHASE" "$START" "$end" "$REASON"
+    printf 'module=3.7.0\nboot_id=%s\nattempt=%s/3\nphase=%s\nstart_uptime=%s\nstop_uptime=%s\nreason=%s\n' "$BOOTID" "$count" "$PHASE" "$START" "$end" "$REASON"
     printf 'home_event_uptime=%s\nhome_first_sample_start=%s\npre_mount_capture=NOT_RUN_DOWNLOAD_NOT_READY\n' "${HIST_HOME:-UNKNOWN}" "${OBS_HOME:-UNKNOWN}"
     printf 'video_windows_requested=%s\nvideo_structurally_valid=%s\nvideo_failed=%s\nvideo_last_stop_uptime=%s\n' "$MAX_VIDEO" "$VGOOD" "$VFAILED" "$VLAST"
     printf 'capture_kind=%s\n' "$PHASE"
@@ -203,7 +212,7 @@ finish() {
     printf 'expected_revision_to_installed_APK_binding=SEE_APK_MATCH_TSV\n'
     printf 'video_encoder_limit_bytes=4194304\nlog_app_file_limit_bytes=1048576\n'
     [ ! -s "$OUT/APK-MATCH.tsv" ] || b cat "$OUT/APK-MATCH.tsv"
-    printf 'campaign_plan=three_up_to_5min_user_driven_boot_runs;consecutive_bounded_screenrecord_segments_per_run_if_budget_when_enabled\n'
+    printf 'campaign_plan=three_up_to_5min_user_driven_boot_runs;boot_2_first_90s_logs_only;optional_105s_input_followup\n'
     printf 'video_decode_and_visible_content=NOT_RUN\naudible_output=NOT_TESTED_NO_AUDIO_RECORDING\n'
     printf 'app_UID_or_SAF_storage_visibility=NOT_RUN_ROOT_NAMESPACE_ONLY\n'
     printf 'physical_acceptance=REQUIRES_VIDEO_LOGS_AND_OPERATOR_REVIEW\n'
@@ -230,11 +239,22 @@ status STORAGE PASS "Verified Download mount and read/write/rename; no /tmp or /
 event CAPTURE_START "phase=$PHASE boot=$BOOTID attempt=$count mode=$MODE"
 capture "$OUT/early-ring-events.txt" 4 131072 /system/bin/logcat -b events -v threadtime -v monotonic -d -t 1000
 capture "$OUT/early-context.txt" 2 8192 "$BB" sh -c 'id; cat /proc/self/attr/current; readlink /proc/self/ns/mnt; cat /proc/uptime'
+# Boot 2 is a comparison observation: keep event logs, defer heavier producers.
+if [ "$FOLLOWUP" = no ] && [ "$count" -eq 2 ]; then LATE_SNAPSHOTS=yes; fi
 start_observers
-# Launch the source-contract probes before lower-priority repeated snapshots.
-job "$MODDIR/preflight.sh" "$OUT" "$count"; PREFLIGHT=$JT; register preflight "$JT"
-job "$MODDIR/snapshots.sh" "$OUT" "$count"; SNAP=$JT; register snapshots "$JT"
+start_snapshots() {
+  job "$MODDIR/preflight.sh" "$OUT" "$count"; PREFLIGHT=$JT; register preflight "$JT"
+  job "$MODDIR/snapshots.sh" "$OUT" "$count"; SNAP=$JT; register snapshots "$JT"
+}
 NEXT_VIDEO=$((START+3))
+if [ "$INPUT_FOLLOWUP" = yes ]; then
+  job "$MODDIR/input-incident.sh" "$OUT"; INPUTJOB=$JT; register input "$JT"
+elif [ "$LATE_SNAPSHOTS" = yes ]; then
+  NEXT_VIDEO=$((START+90))
+  event QUIET_START "defer_preflight_snapshots_observer_video_until=$NEXT_VIDEO; logs_only_initial"
+else
+  start_snapshots
+fi
 case "$MODE" in
   validation) MAX_VIDEO=7;;
   lean) [ "$count" -eq 3 ] && MAX_VIDEO=2 || MAX_VIDEO=0;;
@@ -262,7 +282,13 @@ while :; do
   fi
   observed=$(b cat "$OUT/home-observed" 2>/dev/null)
   if [ -z "$OBS_HOME" ] && number "$observed"; then OBS_HOME=$observed; fi
-  [ "$NOW" -lt $((START+295)) ] || { REASON=run_deadline; break; }
+  [ "$NOW" -lt $((START+RUN_SECONDS)) ] || { REASON=run_deadline; break; }
+  if [ "$LATE_SNAPSHOTS" = yes ] && [ "$NOW" -ge $((START+90)) ]; then
+    LATE_SNAPSHOTS=no
+    job "$MODDIR/observer.sh" "$OUT"; OBSERVER=$JT; register observer "$JT"
+    start_snapshots
+    event QUIET_END "deferred_producers_started=$NOW"
+  fi
   if [ -n "$LOG" ] && ! alive "$LOG" && ! group_alive "$LOG"; then
     LOG=''; start_log
   fi

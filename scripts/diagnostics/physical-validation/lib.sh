@@ -127,7 +127,7 @@ download_probe() {
         END{if(fs ~ /^(sdcardfs|fuse|fuseblk|esdfs)$/ && opts !~ /(^|,)ro(,|$)/)print "yes"}' /proc/self/mountinfo)
     fi
     [ "$mountok" = yes ] || continue
-    root="$p/TS18-Validation-v3.6.0"
+    root="$p/TS18-Validation-v3.7.0"
     [ ! -L "$root" ] || continue
     b mkdir -p "$root" || continue
     f="$root/.probe-$ident-$$"

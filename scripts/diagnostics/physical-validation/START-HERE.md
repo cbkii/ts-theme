@@ -1,4 +1,4 @@
-# TS18 physical validation v3.6.0 — one operator guide
+# TS18 physical validation v3.7.0 — one operator guide
 
 Use only the APKs named in the final accompanying selection. Keep the existing rollback APKs.
 The module records the screen and logs automatically; normal recording needs no Termux commands.
@@ -11,14 +11,14 @@ Recordings are silent. Your notes establish whether the right track/station was 
    unless the supplied selection explicitly includes a replacement.
 3. Enable Developer options → Show taps if desired. Disable other boot recorders.
 4. Install the supplied validation ZIP using Magisk → Modules → Install from storage.
-5. The new folder is `Download/TS18-Validation-v3.6.0/`. The v3.5.0 results remain separate.
+5. The new folder is `Download/TS18-Validation-v3.7.0/`. The v3.6.0 and v3.6.1 results remain separate. This is a repository-derived collector, not the unrecovered v3.6.1 source.
 6. Reboot. From the first visible HOME, recording should start automatically once Download is
    mounted. Up to seven consecutive 45-second clips cover the approximately five-minute run.
    Encoder start/stop gaps are logged; continuous coverage is a goal, not an assumed result.
 
 ## Phase 2 — Boot 1: Music and initial readiness
 
-1. Watch startup. Note the loading text and whether the status-bar clock remains visible.
+1. Watch startup without touching HOME for at least the first 45 seconds after it appears. Note whether Maps opens automatically and whether the status-bar clock remains visible. If Maps never appears, note this before any Retry.
 2. On HOME, press Music PLAY once. Do not open Auxio or press NEXT to make it work. Note the
    delay and audible track. If it fails, wait for the bounded result and write that down.
 3. Once playing, press NEXT 30 times, allowing about one second between taps. Watch that the
@@ -33,7 +33,7 @@ Recordings are silent. Your notes establish whether the right track/station was 
 
 ## Phase 3 — Boot 2: Maps presentation
 
-1. Reboot. This creates the second boot-ID run, not a continuation of Boot 1.
+1. Reboot. This creates the second boot-ID run. Its first 90 seconds after capture admission retain logs but defer recorder, preflight and periodic task probes. Leave HOME untouched during this comparison. After the recorder starts, test Maps.
 2. Set a route and press START. Note whether normal compact HOME presentation appears without Retry.
 3. Press the launcher's bottom navigation icon for fullscreen Maps; press SystemUI HOME to
    return to the dashboard. Repeat ten times if the transitions remain healthy.
@@ -78,11 +78,24 @@ commands. Some TS18 ACC implementations do not expose that sequence; `WAKE-WATCH
 say timed out. This is a limitation, not a failed ACC system. The separate follow-up folder is
 `boot-followup-...`; copy it too. Describe the physical ACC procedure in your notes.
 
+## Optional input incident (only if the shade-dependent failure recurs)
+
+After an active campaign is sealed, run this once from Termux with the installed module:
+
+    su -c 'sh /data/adb/modules/ts18_execution_preflight/collector.sh followup-input'
+
+Return to the affected app normally. For about 90 seconds it samples InputDispatcher and WMS
+with paired monotonic start/end times; the follow-up ends after 105 seconds. If touches fail,
+leave the shade closed for at least one sample (~8 seconds if dumps are slow), then open and
+close it once and repeat the same touch. Write down the approximate times and visible result.
+Do not change SystemUI settings, force-stop apps or clear their data. A missing before/after
+incident is UNKNOWN, not a pass. If it cannot be reproduced, skip this optional follow-up.
+
 ## Phase 6 — Export and return
 
 1. Add your observations to `MY-OBSERVATIONS.txt`: boot/run, action, approximate time and audible/
    visible result. Note any manual app launch, force-stop or recovery intervention.
-2. Wait for all relevant `READY-TO-UPLOAD-...` files. Copy the entire v3.6.0 output folder to USB
+2. Wait for all relevant `READY-TO-UPLOAD-...` files. Copy the entire v3.7.0 output folder to USB
    using your file manager. Do not move/delete the only copy.
 3. Keep all numbered `.tar.gz.part-000` through the final numbered part and their MANIFEST.
    These are pieces of one archive, not separate ZIP files. Copy follow-up folders separately;

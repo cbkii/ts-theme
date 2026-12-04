@@ -48,6 +48,10 @@ Separate duplicate HOME visibility from explicit CATEGORY_HOME delivery and actu
 
 The alternate preparation owns a fresh readiness generation even if the browser ledger had already failed. Retain its original Activity/transport deadline and first failure boundary. A late current-session observation may update passive readiness but must not dispatch or replay Play; a stale browser callback cannot complete the alternate generation. Added JVM policy and real coordinator-harness coverage. The paired source pin now includes Auxio's warm retired-intent regression and explicitly limited v3.5.0 provenance (`1f2bc4f75b5ec0526e123c63980a1f15349ce6e4`).
 
+## Repository-derived physical validation v3.7.0
+
+The owner-provided v3.6.0/v3.6.1 captures are retained unchanged. The exact v3.6.1 generator source was not recoverable in this session; v3.7.0 is explicitly derived from the maintained repository collector, not claimed to be a byte-for-byte extension of that richer external generator. It keeps three bounded boot slots, uses a separate Download root, defers heavyweight producers for boot 2's first 90 seconds, and adds an optional bounded, registered input/window incident child for an actual reproduced shade-dependent failure. Pending APK pins are never substituted with historical artefacts. No physical pass implied. See the module START-HERE and TEST-MATRIX.
+
 ## Not yet complete
 
 command acknowledgement, diagnostics and final paired artefacts remain open. Cold bind cause, native black-map cause and transient input interception remain evidence-gated. Do not treat this first slice as a stable candidate. No claim of audible or physical acceptance.

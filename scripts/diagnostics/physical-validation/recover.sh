@@ -3,7 +3,7 @@
 # a same-boot active writer or turn an interrupted capture into a completed test.
 MODDIR=${0%/*}; . "$MODDIR/lib.sh"
 ROOT=$1; OLD=$2; N=$3
-case "$ROOT" in /storage/emulated/0/Download/TS18-Validation-v3.6.0|/sdcard/Download/TS18-Validation-v3.6.0|/mnt/user/0/primary/Download/TS18-Validation-v3.6.0) ;; *) exit 2;; esac
+case "$ROOT" in /storage/emulated/0/Download/TS18-Validation-v3.7.0|/sdcard/Download/TS18-Validation-v3.7.0|/mnt/user/0/primary/Download/TS18-Validation-v3.7.0) ;; *) exit 2;; esac
 case "$OLD" in ''|*[!a-f0-9-]*) exit 2;; esac
 case "$N" in 1|2|3) ;; *) exit 2;; esac
 CURRENT=$(b cat /proc/sys/kernel/random/boot_id)
@@ -14,7 +14,7 @@ OUT="$ROOT/boot-$N-$OLD"
 printf 'INTERRUPTED before finalisation; next boot sealed retained bytes. Not a completed validation.\n' > "$OUT/INTERRUPTED.txt"
 b rm -f "$OUT/CAPTURE-IN-PROGRESS.txt"
 {
- printf 'module=3.6.0\nboot_id=%s\nattempt=%s/3\nreason=previous_boot_interrupted\n' "$OLD" "$N"
+ printf 'module=3.7.0\nboot_id=%s\nattempt=%s/3\nreason=previous_boot_interrupted\n' "$OLD" "$N"
  printf 'status=PARTIAL_RECOVERED\nstop_uptime=UNKNOWN\nvideo_decode_and_visible_content=NOT_RUN\n'
 } > "$OUT/SUMMARY.txt"
 "$BB" sh "$MODDIR/ai-summary.sh" "$OUT" "$N"

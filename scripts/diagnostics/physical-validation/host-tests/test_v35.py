@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""v3.6.0-specific passive TESTING campaign contract tests. Host-only."""
+"""v3.7.0-specific passive TESTING campaign contract tests. Host-only."""
 import hashlib
 from pathlib import Path
 import subprocess
