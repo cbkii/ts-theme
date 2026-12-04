@@ -20,7 +20,7 @@ class IncidentTests(unittest.TestCase):
         self.assertIn('register input "$JT"', source)
         self.assertIn('"$INPUTJOB"; do signal_job', source)
         self.assertIn('"$INPUTJOB"; do stop_job', source)
-        self.assertIn('RUN_SECONDS=105', source)
+        self.assertIn('RUN_SECONDS=145', source)
         self.assertIn('NEXT_VIDEO=$((START+90))', source)
         self.assertIn('QUIET_END', source)
         self.assertLess(source.index('stop_observers\n'), source.index('if [ "$live" = no ]; then seal'))

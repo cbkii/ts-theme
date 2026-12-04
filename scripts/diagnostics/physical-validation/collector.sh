@@ -74,6 +74,11 @@ printf '%s\n' "$BOOTID" > "$OUT/boot-id.txt"
 b cp "$MODDIR/targets.tsv" "$OUT/expected-targets.tsv"
 b cp "$MODDIR/expected-apks.tsv" "$OUT/expected-apks.tsv"
 b cp "$MODDIR/module.prop" "$OUT/collector-module.prop"
+if [ -f "$MODDIR/SOURCE-PROVENANCE.json" ]; then
+  b cp "$MODDIR/SOURCE-PROVENANCE.json" "$OUT/SOURCE-PROVENANCE.json"
+else
+  printf 'status=BLOCKED reason=collector_source_provenance_missing\n' > "$OUT/SOURCE-PROVENANCE-STATUS.txt"
+fi
 b cp "$MODDIR/TEST-MATRIX.tsv" "$OUT/TEST-MATRIX.tsv"
 b cp "$MODDIR/docs/CAMPAIGN-NOTES.md" "$OUT/CAMPAIGN-NOTES-TEMPLATE.md"
 printf '%s\n' "$OUT" > "$ROOT/.active"
@@ -95,7 +100,7 @@ printf '%s\n' $((START+370)) > "$CONTROL/deadline"
 job "$MODDIR/guard.sh" "$CONTROL" "$MAIN"
 TASKLOG=''; FRAMELOG=''; OBSERVER=''; LOG=''; HOMELOG=''; VIDEO=''; SNAP=''; PREFLIGHT=''; INPUTJOB=''
 RUN_SECONDS=295
-[ "$INPUT_FOLLOWUP" != yes ] || RUN_SECONDS=105
+[ "$INPUT_FOLLOWUP" != yes ] || RUN_SECONDS=145
 LATE_SNAPSHOTS=no
 HIST_HOME=''; OBS_HOME=''; PROFILE=2; VTRIES=0; MAX_VIDEO=0; VFAILED=0; VGOOD=0; VLAST=0
 VFILE=''; VSTART=0; VLEN=0; SHOTS=0
@@ -212,7 +217,7 @@ finish() {
     printf 'expected_revision_to_installed_APK_binding=SEE_APK_MATCH_TSV\n'
     printf 'video_encoder_limit_bytes=4194304\nlog_app_file_limit_bytes=1048576\n'
     [ ! -s "$OUT/APK-MATCH.tsv" ] || b cat "$OUT/APK-MATCH.tsv"
-    printf 'campaign_plan=three_up_to_5min_user_driven_boot_runs;boot_2_first_90s_logs_only;optional_105s_input_followup\n'
+    printf 'campaign_plan=three_up_to_5min_user_driven_boot_runs;boot_2_first_90s_logs_only;optional_145s_input_followup\n'
     printf 'video_decode_and_visible_content=NOT_RUN\naudible_output=NOT_TESTED_NO_AUDIO_RECORDING\n'
     printf 'app_UID_or_SAF_storage_visibility=NOT_RUN_ROOT_NAMESPACE_ONLY\n'
     printf 'physical_acceptance=REQUIRES_VIDEO_LOGS_AND_OPERATOR_REVIEW\n'
@@ -248,7 +253,7 @@ start_snapshots() {
 }
 NEXT_VIDEO=$((START+3))
 if [ "$INPUT_FOLLOWUP" = yes ]; then
-  job "$MODDIR/input-incident.sh" "$OUT"; INPUTJOB=$JT; register input "$JT"
+  job "$MODDIR/input-incident.sh" "$OUT" "$count"; INPUTJOB=$JT; register input "$JT"
 elif [ "$LATE_SNAPSHOTS" = yes ]; then
   NEXT_VIDEO=$((START+90))
   event QUIET_START "defer_preflight_snapshots_observer_video_until=$NEXT_VIDEO; logs_only_initial"
@@ -260,6 +265,7 @@ case "$MODE" in
   lean) [ "$count" -eq 3 ] && MAX_VIDEO=2 || MAX_VIDEO=0;;
   *) MAX_VIDEO=0;;
 esac
+[ "$INPUT_FOLLOWUP" != yes ] || [ "$MAX_VIDEO" -le 2 ] || MAX_VIDEO=2
 if [ "$MAX_VIDEO" -gt 0 ] && [ ! -x /system/bin/screenrecord ] && [ ! -x /vendor/bin/screenrecord ] && [ ! -x /product/bin/screenrecord ]; then
   VFAILED=1; VTRIES=$MAX_VIDEO; status VIDEO BLOCKED 'no native screenrecord; fallback stills limited'
 fi

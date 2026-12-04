@@ -85,7 +85,7 @@ After an active campaign is sealed, run this once from Termux with the installed
     su -c 'sh /data/adb/modules/ts18_execution_preflight/collector.sh followup-input'
 
 Return to the affected app normally. For about 90 seconds it samples InputDispatcher and WMS
-with paired monotonic start/end times; the follow-up ends after 105 seconds. If touches fail,
+with paired monotonic start/end times; the follow-up ends after up to 145 seconds (including the installed APK identity tail). If touches fail,
 leave the shade closed for at least one sample (~8 seconds if dumps are slow), then open and
 close it once and repeat the same touch. Write down the approximate times and visible result.
 Do not change SystemUI settings, force-stop apps or clear their data. A missing before/after

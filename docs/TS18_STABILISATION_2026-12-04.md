@@ -60,6 +60,10 @@ Generic HOME input yields new Maps acquisition but does not cancel an existing p
 
 Automatic consent expires after eight seconds or acquisition-window end; duplicate visibility callbacks cannot renew the window. The root shell receives the exact receipt expiry and checks it before claim and Activity dispatch. Revocation after the last shell check is still an unavoidable bounded race; keep the launch journal and never replay an accepted/uncertain command. Renderer waits retain the verified task until its original operation deadline with at most three additional peer refreshes, not repeated task mutations. A changed target invalidates the old observation. Internal HOME-stop lease evidence survives release-before-return. Mask geometry/status writes are deduplicated and removal uncertainty is logged, with the window hidden and new admission disabled. Final-head automated and physical gates remain outstanding.
 
+## Collector provenance and incident capture refinements
+
+The collector exports its build provenance, separate per-dump monotonic timestamps and payload-cap metadata independent of producer exit status. Focused input follow-up keeps the initial 90-second observation, then captures current APK/module identities in the same registered child (145-second outer bound). Current Android user must be successfully established; no guessed user zero. The prior externally generated v3.6.1 source was not found in the inspected file scope. Native/input defect qualification is still physical.
+
 ## Not yet complete
 
 command acknowledgement, diagnostics and final paired artefacts remain open. Cold bind cause, native black-map cause and transient input interception remain evidence-gated. Do not treat this first slice as a stable candidate. No claim of audible or physical acceptance.

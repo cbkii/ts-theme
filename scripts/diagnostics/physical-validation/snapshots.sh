@@ -1,8 +1,10 @@
 #!/system/bin/sh
 MODDIR=${0%/*}; . "$MODDIR/lib.sh"
-OUT=$1; RUN=$2
-USERID=$(android_user); number "$USERID" || USERID=0
+OUT=$1; RUN=$2; SCOPE=${3:-full}
+USERID=$(android_user)
+if ! number "$USERID"; then status APK_HASH BLOCKED "current Android user unavailable"; exit 2; fi
 b mkdir -p "$OUT/snapshots" "$OUT/apps"
+if [ "$SCOPE" != identity-only ]; then
 capture "$OUT/snapshots/context.txt" 2 16384 "$BB" sh -c 'id; cat /proc/self/attr/current; readlink /proc/self/ns/mnt; cat /proc/mounts'
 capture "$OUT/snapshots/identity-properties.txt" 2 16384 "$BB" sh "$MODDIR/props.sh"
 # Kernel ring can contain private addresses; do not collect unfiltered dmesg.
@@ -10,11 +12,14 @@ capture "$OUT/snapshots/identity-properties.txt" 2 16384 "$BB" sh "$MODDIR/props
 capture "$OUT/snapshots/services.txt" 3 65536 /system/bin/service list
 capture "$OUT/snapshots/screenrecord-help.txt" 2 8192 /system/bin/screenrecord --help
 capture "$OUT/snapshots/logcat-events-ring.txt" 3 262144 /system/bin/logcat -b events -v threadtime -v monotonic -d -t 1000
+fi
 capture "$OUT/snapshots/modules.txt" 3 32768 "$BB" sh -c 'for d in /data/adb/modules/*; do [ -d "$d" ] || continue; echo "$d"; cat "$d/module.prop"; for f in disable remove; do [ ! -f "$d/$f" ] || echo "$f"; done; done; for d in /data/adb/post-fs-data.d /data/adb/service.d; do ls -l "$d"; done'
 # Hash actual installed packages, including split APKs. Expected source refs are
 # labels, not proof that these APK bytes were built from those revisions.
 inspect_apps() {
-for pkg in com.cbkii.ts18launcher com.tw.media app.organicmaps.incar com.navimods.radio com.tw.radio com.tw.service.xt com.tw.service com.dofun.variety com.android.systemui; do
+packages='com.cbkii.ts18launcher com.tw.media app.organicmaps.incar'
+[ "$SCOPE" = identity-only ] || packages="$packages com.navimods.radio com.tw.radio com.tw.service.xt com.tw.service com.dofun.variety com.android.systemui"
+for pkg in $packages; do
   [ ! -f "$OUT/STOP" ] || exit 0
   [ ! -f "$OUT/apps/$pkg-hash-complete" ] || continue
   capture "$OUT/apps/$pkg-package.txt" 3 131072 /system/bin/dumpsys package "$pkg"
@@ -36,6 +41,7 @@ done
 inspect_apps
 # Match captured split/base hashes to the supplied immutable TESTING selection.
 "$BB" sh "$MODDIR/verify-apks.sh" "$OUT"
+[ "$SCOPE" != identity-only ] || exit 0
 i=0
 while [ ! -f "$OUT/STOP" ] && [ "$i" -lt 8 ]; do
   case "$i" in 2|5) inspect_apps; "$BB" sh "$MODDIR/verify-apks.sh" "$OUT";; esac
