@@ -56,6 +56,10 @@ The owner-provided v3.6.0/v3.6.1 captures are retained unchanged. The exact v3.6
 
 Generic HOME input yields new Maps acquisition but does not cancel an existing preparation before the ensuing same-source click can join it. A joined transaction uses explicit ownership rather than callback count. Explicit departure, incompatible source, dismissal and screen-off remain cancellation boundaries. No deadline extension. Browser diagnostic tests assert ordered semantic receipts and common attempt ID. Auxio companion now rejects missing/overlong/restored preparation deadlines and always finishes on service refusal. CI and physical qualification outstanding.
 
+## Bounded consent and renderer observation
+
+Automatic consent expires after eight seconds or acquisition-window end; duplicate visibility callbacks cannot renew the window. The root shell receives the exact receipt expiry and checks it before claim and Activity dispatch. Revocation after the last shell check is still an unavoidable bounded race; keep the launch journal and never replay an accepted/uncertain command. Renderer waits retain the verified task until its original operation deadline with at most three additional peer refreshes, not repeated task mutations. A changed target invalidates the old observation. Internal HOME-stop lease evidence survives release-before-return. Mask geometry/status writes are deduplicated and removal uncertainty is logged, with the window hidden and new admission disabled. Final-head automated and physical gates remain outstanding.
+
 ## Not yet complete
 
 command acknowledgement, diagnostics and final paired artefacts remain open. Cold bind cause, native black-map cause and transient input interception remain evidence-gated. Do not treat this first slice as a stable candidate. No claim of audible or physical acceptance.

@@ -90,7 +90,13 @@ final class StartupReadinessLoader {
     void geometry(int x, int y, int width, int height) {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Math.max(1, width), Math.max(1, height));
         lp.leftMargin = x; lp.topMargin = y;
-        homePanel.setLayoutParams(lp);
+        Object current = homePanel.getLayoutParams();
+        if (!(current instanceof FrameLayout.LayoutParams)
+                || ((FrameLayout.LayoutParams) current).width != lp.width
+                || ((FrameLayout.LayoutParams) current).height != lp.height
+                || ((FrameLayout.LayoutParams) current).leftMargin != x
+                || ((FrameLayout.LayoutParams) current).topMargin != y)
+            homePanel.setLayoutParams(lp);
         int[] screen = new int[2];
         ((View) homePanel.getParent()).getLocationOnScreen(screen);
         Rect next = new Rect(screen[0] + x, screen[1] + y,
@@ -101,10 +107,13 @@ final class StartupReadinessLoader {
     }
 
     void show(String status, boolean homeVisible) {
-        for (TextView label : statuses) label.setText(status);
+        for (TextView label : statuses)
+            if (!status.contentEquals(label.getText())) label.setText(status);
+        boolean entering = homeVisible && homePanel.getVisibility() != View.VISIBLE;
         visible = true;
-        homePanel.setVisibility(homeVisible ? View.VISIBLE : View.GONE);
-        if (homeVisible) { homePanel.bringToFront(); homePanel.requestFocus(); }
+        int visibility = homeVisible ? View.VISIBLE : View.GONE;
+        if (homePanel.getVisibility() != visibility) homePanel.setVisibility(visibility);
+        if (entering) { homePanel.bringToFront(); homePanel.requestFocus(); }
     }
 
     boolean canMask() {
@@ -130,9 +139,11 @@ final class StartupReadinessLoader {
             layout.gravity = Gravity.TOP | Gravity.LEFT;
             layout.x = bounds.left; layout.y = bounds.top;
             layout.setTitle(title);
+            mask.setVisibility(View.VISIBLE);
+            windows.addView(mask, layout);
             attached = true;
             StartupMaskFocus.activeTitle = title;
-            windows.addView(mask, layout);
+            MediaEventTrace.record("startup-loader", "mask-attached", title + " bounds=" + bounds);
             mask.requestFocus();
         } catch (RuntimeException denied) {
             attached = false; overlayFailed = true;
@@ -152,9 +163,18 @@ final class StartupReadinessLoader {
         drawn = null;
         if (title.equals(StartupMaskFocus.activeTitle)) StartupMaskFocus.activeTitle = "";
         if (attached) {
-            attached = false;
-            try { windows.removeViewImmediate(mask); }
-            catch (RuntimeException gone) { /* Already removed by WMS. */ }
+            // Revoke input/launch authority even when WMS removal cannot be confirmed.
+            mask.setVisibility(View.GONE);
+            try {
+                windows.removeViewImmediate(mask);
+                attached = false;
+                MediaEventTrace.record("startup-loader", "mask-removed", title);
+            } catch (RuntimeException gone) {
+                attached = mask.isAttachedToWindow();
+                overlayFailed = true; // never create a duplicate after uncertain removal
+                MediaEventTrace.record("startup-loader", "mask-removal-unconfirmed",
+                        title + " attached=" + attached + " type=" + gone.getClass().getSimpleName());
+            }
         }
         if (abandoned != null) abandoned.run();
     }

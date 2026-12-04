@@ -40,6 +40,7 @@ final class NavigationWindowController {
     private int heldUserActivityTask = -1;
     private String repairedObservation = "";
     private boolean homeStopped = true;
+    private boolean internalHomeStop;
     private boolean normalBootstrapInFlight;
     private Runnable operationTimeout;
     private int externalLaunchGeneration;
@@ -327,7 +328,7 @@ final class NavigationWindowController {
     void onHomeVisible(boolean explicitHome) {
         if (state == State.DESTROYED) return;
         boolean newHome = startupPresentationLease == null && !normalBootstrapInFlight
-                && (homeStopped || !uiState.canPresentNavigation() || explicitHome);
+                && (explicitHome || homeStopped && !internalHomeStop);
         // Repeated layout/visibility callbacks are not new HOME admissions. A real
         // stop/start or overlay exit can recheck the held task, as can explicit Retry.
         if (heldUserActivityTask > 0 && !newHome && !homeStopped && uiState.canPresentNavigation()
@@ -350,7 +351,7 @@ final class NavigationWindowController {
         overlayGate.onVisible();
         uiState.onHomeVisible();
         if (homeStopped && !fullscreenGoal && !normalBootstrapInFlight) { recovery.reset(); clearFailureLatch(); observationOnly = false; repairedObservation = ""; }
-        homeStopped = false;
+        homeStopped = false; internalHomeStop = false;
         String profile = TestingProfiles.navigation(activity) + "/" + TestingProfiles.transition(activity);
         if (!profile.equals(testingProfile)) {
             testingProfile = profile; cancelActiveOperation(); beginReacquisitionGeneration();
@@ -365,7 +366,8 @@ final class NavigationWindowController {
 
     void onHomeStopped() {
         if (state == State.DESTROYED) return;
-        homeStopped = true; externalLaunchGeneration++;
+        homeStopped = true; internalHomeStop = startupPresentationLease != null || normalBootstrapInFlight;
+        externalLaunchGeneration++;
         // Nothing outstanding needs Maps' evidence while HOME is hidden; its own notifications
         // still arrive. onHomeVisible's watch() resumes polling (TS18 capture: ~25 reads while
         // another app was in front).
@@ -376,7 +378,7 @@ final class NavigationWindowController {
         uiState.onHomeStopped(); overlayGate.onStopped(); needsValidation = true; needsPresentation = true;
         if (activeOperationId != 0) Log.i(TAG, "HOME stopped during bounded transaction; transaction retained id=" + activeOperationId);
         else Log.i(TAG, "HOME stopped; task authority retained without relaunch");
-        if (state != State.FULLSCREEN_HANDOFF && !fullscreenGoal && !normalBootstrapInFlight) { recovery.reset(); requestDeparture(false); }
+        if (state != State.FULLSCREEN_HANDOFF && !fullscreenGoal && !normalBootstrapInFlight && !internalHomeStop) { recovery.reset(); requestDeparture(false); }
     }
 
     /** Focus loss can be our healthy native map, or a direct SystemUI/Recents handoff. */
@@ -521,6 +523,8 @@ final class NavigationWindowController {
 
     private void onBoundsChanged(NavigationWindowBounds next) {
         if (state == State.DESTROYED || next.equals(bounds)) return;
+        if (pendingPeerResult != null && desiredPresentation == Presentation.COMPACT_HOME)
+            desire(Presentation.COMPACT_HOME); // old bounds cannot qualify the new goal
         bounds = next; needsValidation = true; needsPresentation = true;
         if (activeOperationId != 0) pendingReconcile = true; else if (uiState.canPresentNavigation()) reconcile(false);
     }
@@ -818,16 +822,31 @@ final class NavigationWindowController {
     private void awaitPeerSurface(NavigationHelperResult result, String pkg, NavigationWindowBounds target) {
         if (peerSurfaceMatches(result.taskId, target)) { markWindowed(result, pkg, target); return; }
         pendingPeerResult = result; pendingPeerBounds = target; pendingPeerEpoch = presentationEpoch;
-        compactStartup.watch();
+        long now = SystemClock.elapsedRealtime();
+        long until = recovery.deadline(now);
+        if (pendingExplicitRequest != 0) until = Math.min(until, explicitRequestDeadline);
+        // A verified compact task is not another cold launch. Keep its observation
+        // alive for the original transaction budget, not the cosmetic 2.5s timer.
+        compactStartup.refresh();
+        observePeerUntil(result, pkg, until, 0);
+    }
+
+    private void observePeerUntil(NavigationHelperResult result, String pkg, long until, int checks) {
+        long now = SystemClock.elapsedRealtime();
+        long delay = checks < 3 ? Math.min(until - now, 2500L << checks) : until - now;
         activity.getWindow().getDecorView().postDelayed(() -> {
             if (pendingPeerResult != result || pendingPeerEpoch != presentationEpoch || state == State.DESTROYED) return;
-            pendingPeerResult = null;
-            // Geometry was already verified. A missing fresh renderer receipt
-            // warrants observation, not repeated focus/resize operations.
-            scheduleRecovery(pkg, "PRESENTATION_UNCONFIRMED");
-            needsPresentation = false;
-            drainPendingWork();
-        }, 2500L);
+            if (SystemClock.elapsedRealtime() >= until) {
+                pendingPeerResult = null;
+                needsPresentation = false;
+                latchFailure(pkg, configuredMode, "PRESENTATION_UNCONFIRMED");
+                drainPendingWork();
+                return;
+            }
+            // Peer evidence only; never repeat a verified resize for a missing frame.
+            compactStartup.refresh();
+            observePeerUntil(result, pkg, until, checks + 1);
+        }, Math.max(1L, delay));
     }
 
     private void transitionManagedTask(String nextMode, String nextPackage) {

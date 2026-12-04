@@ -370,6 +370,8 @@ public static void main(String[] args)throws Exception{
  // Verified task geometry alone must not consume an old peer frame receipt.
  RawFreeformTaskBackend.reset();CompactStartupClient.Snapshot.fresh=false;RawFreeformTaskBackend.first="HIDDEN";p=new NativeNavigationPanel();c=start(p);
  check(!c.startupNavigationReady(),"pre-mutation peer sample qualified new geometry");
+ android.os.SystemClock.now+=4000L;
+ check(RawFreeformTaskBackend.presents==1,"late renderer observation replayed cold acquisition");
  CompactStartupClient.Snapshot.fresh=true;CompactStartupClient.deliver();android.view.View.drain();
  check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==1,"fresh peer sample did not complete presentation");c.destroy();
  // Review F7: verified geometry with a stack the platform reports not visible is re-presented.
