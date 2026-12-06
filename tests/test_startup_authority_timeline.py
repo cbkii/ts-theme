@@ -342,5 +342,70 @@ class BrowserBindTest(unittest.TestCase):
         self.assertIn('session is unset, so the client waits', waiting['inference'])
 
 
+
+MASK_A = 'TS18Ready_10080_' + 'a' * 32
+MASK_B = 'TS18Ready_10080_' + 'b' * 32
+MASK_C = 'TS18Ready_10080_' + 'c' * 32
+
+
+class MaskIncidentTest(unittest.TestCase):
+    def trace(self):
+        return '\n'.join([
+            line(5000, 'TS18Media', media(5000, 'startup-loader', 'mask-attached',
+                                          f'{MASK_A} bounds=Rect(96, 0 - 1024, 512)')),
+            line(6500, 'TS18Media', media(6500, 'startup-loader', 'mask-removed', MASK_A)),
+            line(7000, 'TS18Media', media(7000, 'startup-loader', 'mask-attached',
+                                          f'{MASK_B} bounds=Rect(96, 0 - 1024, 512)')),
+            line(9000, 'TS18Media', media(9000, 'startup-loader', 'mask-removal-unconfirmed',
+                                          f'{MASK_B} attached=true type=IllegalArgumentException')),
+        ])
+
+    def incident(self, root):
+        folder = root / f'boot-followup-120-{ID1}'
+        (folder / 'input-incident').mkdir(parents=True)
+        (folder / 'target-logcat-1.txt').write_text(self.trace() + '\n')
+        (folder / 'input-incident' / 'SAMPLES.tsv').write_text(
+            'sample\tinput_start\tinput_end\twindow_start\twindow_end\tinput_rc\twindow_rc\n'
+            '01\t6.000\t6.200\t6.300\t6.400\t0\t0\n'
+            '02\t10.000\t10.200\t10.300\t10.400\t0\t0\n')
+        (folder / 'input-incident' / '01-input.txt').write_text(
+            f"    5: name='1a2b3c {MASK_A}', displayId=0, hasFocus=true\n    6: name='PRIVATE.notification'\n")
+        (folder / 'input-incident' / '01-windows.txt').write_text(f'  Window #5 Window{{1a2b3c u0 {MASK_A}}}:\n')
+        (folder / 'input-incident' / '02-input.txt').write_text(
+            f"    5: name='1a2b3c {MASK_A}', displayId=0\n    7: name='9f9f9f {MASK_C}'\n")
+        (folder / 'input-incident' / '02-windows.txt').write_text(f'  Window #5 Window{{4d4d4d u0 {MASK_B}}}:\n')
+        return folder.name
+
+    def test_mask_intervals_pair_attach_and_removal(self):
+        run = timeline.analyse_run(timeline.parse_lines([self.trace().encode()]))
+        first, second = run['masks']
+        self.assertEqual((first['hold_ms'], first['removal'], first['bounds']), (1500, 'removed', 'Rect(96, 0 - 1024, 512)'))
+        self.assertEqual(second['removal'], 'unconfirmed attached=true type=IllegalArgumentException')
+        self.assertTrue(any('removal unconfirmed' in n for n in run['inference']))
+
+    def test_incident_dumps_are_compared_with_the_launcher_trace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            name = self.incident(Path(tmp))
+            report = timeline.analyse([Path(tmp)])
+            rendered = timeline.markdown(report) + json.dumps(report)
+        one, two = report['runs'][name]['input_incident_samples']
+        self.assertEqual([(w['source'], w['trace_state']) for w in one['mask_windows']],
+                         [('dumpsys input', 'attached-per-trace'), ('dumpsys window', 'attached-per-trace')])
+        states = {(w['source'], w['title']): (w['trace_state'], w['since_removed_ms']) for w in two['mask_windows']}
+        self.assertEqual(states[('dumpsys input', MASK_A)], ('removed-before-dump', 3500))
+        self.assertEqual(states[('dumpsys input', MASK_C)], ('unknown-to-trace', None))
+        self.assertEqual(states[('dumpsys window', MASK_B)], ('listed-after-unconfirmed-removal', 1300))
+        self.assertTrue(any('could not confirm' in n for n in report['runs'][name]['inference']))
+        inference = report['runs'][name]['inference']
+        self.assertTrue(any('stale-mask hypothesis (F13)' in n and 'sample 02' in n for n in inference))
+        self.assertTrue(any('not in the captured launcher trace' in n for n in inference))
+        self.assertNotIn('PRIVATE', rendered)
+        self.assertNotIn('notification', rendered)
+
+    def test_incident_files_outside_an_incident_folder_are_ignored(self):
+        self.assertIsNone(timeline.file_key(['boot-1-x', 'SAMPLES.tsv']))
+        self.assertEqual(timeline.file_key(['b', 'input-incident', '03-windows.txt']), ('incident', '03-windows.txt'))
+
+
 if __name__ == '__main__':
     unittest.main()

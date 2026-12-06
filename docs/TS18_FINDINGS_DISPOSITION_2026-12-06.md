@@ -52,6 +52,13 @@ It writes Markdown plus JSON for each boot:
 - yield and re-arm causes, on builds that trace them;
 - helper and controller failure codes;
 - each browser connect attempt (`m2/start-diagnostic`), ordered against process start, server create/token/bind/root, client `onConnectFailed` and the outcome.
+- for F13, each launcher startup mask's hold interval and removal result (`startup-loader/mask-attached|mask-removed|mask-removal-unconfirmed`, elapsedRealtime). In follow-up runs with `input-incident/` samples, every `TS18Ready_` mask window listed by `dumpsys input` or `dumpsys window` is classified against the launcher's own trace:
+  - `attached-per-trace`;
+  - `removed-before-dump`: the window survived a confirmed removal. This would directly support the stale-mask hypothesis.
+  - `listed-after-unconfirmed-removal`;
+  - `unknown-to-trace`.
+
+  Incident sample times come from `/proc/uptime`, the same boot-time clock as elapsedRealtime. Only mask titles are read from the dumps.
 
 Its inference lines are interpretations and do not count as qualification. Maps, location and notification lines are never copied. Durations measured between `TS18Nav` lines use logcat's monotonic clock; the reported elapsed−monotonic offset range shows whether a suspend separated them.
 

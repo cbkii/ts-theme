@@ -9,7 +9,10 @@ or ``boot-followup-<uptime>-<id>/`` folders (or one such folder), or plain
 Parsed: launcher tags (TS18Startup, TS18Media, TS18Nav), the source app's TS18Browser
 service phases, and only those MediaBrowser/MediaBrowserService/MBServiceCompat/
 ActivityManager lines that are attributable to a browser connect the launcher made.
-Map, location, account and notification content is never copied into the report.
+The launcher's own startup-mask traces are paired into hold intervals and, where a follow-up
+run has ``input-incident/`` dumps, compared with the TS18Ready_ mask windows those dumps
+list (only the mask titles are read from them). Map, location, account and notification
+content is never copied into the report.
 Every derived value is an OBSERVATION from log lines; ``inference`` entries are
 labelled interpretations, not verdicts, and none of them is a functional PASS.
 
@@ -42,6 +45,9 @@ AM_KEEP = ("Start proc ", "Background start not allowed", "Unable to start servi
 LINE = re.compile(r"^\s*(\d+)\.(\d+)\s+(\d+)\s+(\d+)\s+([VDIWEF])\s+(\S+?)\s*:\s(.*)$")
 RUN_DIR = re.compile(r"boot-(?:\d+|followup-\d+)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 LOG_FILE = re.compile(r"(target-logcat|framework-admission)-(\d+)\.txt")
+INCIDENT_FILE = re.compile(r"SAMPLES\.tsv|\d+-(?:input|windows)\.txt")
+MAX_INCIDENT_BYTES = 1024 * 1024
+MASK_TITLE = re.compile(r"TS18Ready_\d+_[0-9a-f]{32}")
 PHASE = re.compile(r"^phase=([a-z0-9._-]+) elapsed=(\d+) process=(-?\d+)(?: (.*))?$")
 MEDIA = re.compile(r"^(\d+)ms ([^/ ]+)/(\S+)(?: · (.*?))?(?: uid=\d+)?$")
 START_PROC = re.compile(r"^Start proc (\d+):([^/\s]+)/\S+ for ([\w ]+?)(?: \{|$| [\w.]+/)")
@@ -66,28 +72,42 @@ def order(match: re.Match) -> tuple[str, int]:
     return match.group(1), int(match.group(2))
 
 
+def file_key(parts: list[str]) -> tuple | None:
+    """Order key for a capture file this tool reads, or None. Incident files only count inside
+    an input-incident/ folder; their dumps are reduced to launcher mask titles, never copied."""
+    if not parts:
+        return None
+    match = LOG_FILE.fullmatch(parts[-1])
+    if match:
+        return order(match)
+    if len(parts) >= 2 and parts[-2] == "input-incident" and INCIDENT_FILE.fullmatch(parts[-1]):
+        return "incident", parts[-1]
+    return None
+
+
 def iter_logs(paths: list[Path], errors: list[dict]) -> Iterator[tuple[str, tuple[str, int], bytes]]:
     """Yield (run, file-order, bytes) per captured logcat file, bounded; unreadable inputs go to errors."""
     for path in paths:
-        if path.is_file() and LOG_FILE.fullmatch(path.name):
-            yield run_key(path.resolve().parts), order(LOG_FILE.fullmatch(path.name)), _read(path)
+        if path.is_file() and file_key(list(path.resolve().parts)):
+            yield run_key(path.resolve().parts), file_key(list(path.resolve().parts)), _read(path)
         elif path.is_dir():
-            for file in sorted(path.rglob("*.txt")):
-                match = LOG_FILE.fullmatch(file.name)
-                if match and file.is_file() and not file.is_symlink():
-                    # Relative to the parent so a single boot folder passed directly keeps its name.
-                    yield run_key(file.relative_to(path.parent).parts), order(match), _read(file)
+            for file in sorted(path.rglob("*")):
+                # Relative to the parent so a single boot folder passed directly keeps its name.
+                parts = list(file.relative_to(path.parent).parts)
+                key = file_key(parts)
+                if key and file.is_file() and not file.is_symlink():
+                    yield run_key(parts), key, _read(file)
         elif path.is_file():
             try:
                 with tarfile.open(path, "r:*") as tar:
                     for member in tar:
                         parts = safe_parts(member.name)
-                        match = LOG_FILE.fullmatch(parts[-1]) if parts else None
-                        if not match or not member.isfile() or member.issym() or member.islnk():
+                        key = file_key(parts)
+                        if not key or not member.isfile() or member.issym() or member.islnk():
                             continue
                         handle = tar.extractfile(member)
                         if handle is not None:
-                            yield run_key(parts), order(match), handle.read(MAX_LOG_BYTES)
+                            yield run_key(parts), key, handle.read(MAX_LOG_BYTES)
             except (tarfile.ReadError, EOFError, OSError) as failure:
                 # Keep whatever was read before the damage; report the input as incomplete.
                 errors.append(dict(input=path.name, error=type(failure).__name__,
@@ -137,7 +157,7 @@ def names(package: str) -> re.Pattern:
     return re.compile(r"(?<![\w.])" + re.escape(package) + r"(?![\w.])")
 
 
-def analyse_run(events: list[dict]) -> dict:
+def analyse_run(events: list[dict], incident: dict[str, bytes] | None = None) -> dict:
     phases, media, nav = {}, [], []
     offsets, boot_ids, process_starts = [], set(), 0
     for event in events:
@@ -276,6 +296,27 @@ def analyse_run(events: list[dict]) -> dict:
         if bind["inference"]:
             inference.append(f"Browser attempt {bind['attempt']} ({bind['package']}): {bind['inference']}")
 
+    masks = mask_intervals(media)
+    samples = incident_samples(incident or {}, masks)
+    for mask in masks:
+        if mask["removal"] != "removed":
+            inference.append(f"Launcher mask {short(mask['title'])}: removal {mask['removal']} "
+                             f"(attached at {mask['attached_ms']} ms).")
+    for sample in samples:
+        for seen in sample["mask_windows"]:
+            if seen["trace_state"] == "removed-before-dump":
+                inference.append(f"Input-incident sample {sample['sample']}: launcher mask {short(seen['title'])} "
+                                 f"was still listed by {seen['source']} {seen['since_removed_ms']} ms after the "
+                                 "launcher recorded its removal; this supports the stale-mask hypothesis (F13).")
+            elif seen["trace_state"] == "listed-after-unconfirmed-removal":
+                inference.append(f"Input-incident sample {sample['sample']}: launcher mask {short(seen['title'])} "
+                                 f"was listed by {seen['source']} {seen['since_removed_ms']} ms after a removal the "
+                                 "launcher could not confirm; a surviving mask window is consistent with F13.")
+            elif seen["trace_state"] == "unknown-to-trace":
+                inference.append(f"Input-incident sample {sample['sample']}: launcher mask {short(seen['title'])} "
+                                 f"was listed by {seen['source']} but its attach/removal is not in the captured "
+                                 "launcher trace.")
+
     return dict(
         boot_ids=sorted(boot_ids),
         launcher_process_starts=process_starts,
@@ -291,8 +332,75 @@ def analyse_run(events: list[dict]) -> dict:
         browser_outcomes_without_attempt=unattached,
         first_dispatch_minus_first_input_ms=(first_dispatch - first_input)
         if first_input is not None and first_dispatch is not None else None,
+        masks=masks,
+        input_incident_samples=samples,
         inference=inference,
     )
+
+
+def short(title: str) -> str:
+    return title[:10] + "…" + title[-6:] if len(title) > 20 else title
+
+
+def mask_intervals(media: list[dict]) -> list[dict]:
+    """Pair the launcher's own startup-mask attach/removal traces (elapsedRealtime)."""
+    intervals, open_by_title = [], {}
+    for m in media:
+        if m["surface"] != "startup-loader" or not m["text"]:
+            continue
+        title = m["text"].split()[0]
+        if m["event"] == "mask-attached":
+            bounds = m["text"].split("bounds=", 1)[1] if "bounds=" in m["text"] else None
+            interval = dict(title=title, bounds=bounds, attached_ms=m["elapsed_ms"], removed_ms=None,
+                            hold_ms=None, removal="open-at-end-of-capture")
+            intervals.append(interval)
+            open_by_title[title] = interval
+        elif m["event"] in ("mask-removed", "mask-removal-unconfirmed") and title in open_by_title:
+            interval = open_by_title.pop(title)
+            interval["removed_ms"] = m["elapsed_ms"]
+            interval["hold_ms"] = m["elapsed_ms"] - interval["attached_ms"]
+            interval["removal"] = "removed" if m["event"] == "mask-removed" else (
+                "unconfirmed " + " ".join(f"{k}={v}" for k, v in m["detail"].items()))
+    return intervals
+
+
+def incident_samples(files: dict[str, bytes], masks: list[dict]) -> list[dict]:
+    """Compare launcher mask windows listed in input-incident dumps with the launcher's own trace.
+
+    SAMPLES.tsv times come from /proc/uptime (boot time, the same clock as elapsedRealtime).
+    Only TS18Ready_ mask titles are taken from the dumps.
+    """
+    table = files.get("SAMPLES.tsv")
+    if not table:
+        return []
+    samples = []
+    for row in table.decode("utf-8", "replace").splitlines()[1:]:
+        cols = row.split("\t")
+        if len(cols) < 5 or not cols[0].isdigit():
+            continue
+        try:
+            spans = {"dumpsys input": (float(cols[1]), float(cols[2])),
+                     "dumpsys window": (float(cols[3]), float(cols[4]))}
+        except ValueError:
+            continue
+        sample = dict(sample=cols[0], start_ms=int(spans["dumpsys input"][0] * 1000), mask_windows=[])
+        for source, name in (("dumpsys input", f"{cols[0]}-input.txt"), ("dumpsys window", f"{cols[0]}-windows.txt")):
+            text = files.get(name, b"")[:MAX_INCIDENT_BYTES].decode("utf-8", "replace")
+            start, end = (int(v * 1000) for v in spans[source])
+            for title in sorted(set(MASK_TITLE.findall(text))):
+                mine = [m for m in masks if m["title"] == title and m["attached_ms"] <= end]
+                if not mine:
+                    state, since = "unknown-to-trace", None
+                elif mine[-1]["removed_ms"] is not None and mine[-1]["removed_ms"] < start:
+                    since = start - mine[-1]["removed_ms"]
+                    state = ("removed-before-dump" if mine[-1]["removal"] == "removed"
+                             else "listed-after-unconfirmed-removal")
+                else:
+                    state, since = "attached-per-trace", None
+                sample["mask_windows"].append(dict(source=source, title=title, trace_state=state,
+                                                   since_removed_ms=since))
+        samples.append(sample)
+    return samples
 
 
 def classify_bind_line(event: dict, package: str, client_pid: int | None, owner: str | None) -> str | None:
@@ -449,18 +557,25 @@ def interpret(attempt: dict) -> str:
 
 
 def analyse(paths: list[Path]) -> dict:
-    grouped: dict[str, list[tuple[tuple[str, int], bytes]]] = {}
+    grouped: dict[str, list[tuple[tuple, bytes]]] = {}
+    incidents: dict[str, dict[str, bytes]] = {}
     errors: list[dict] = []
     for run, file_order, blob in iter_logs(paths, errors):
-        grouped.setdefault(run, []).append((file_order, blob))
+        if file_order[0] == "incident":
+            incidents.setdefault(run, {})[file_order[1]] = blob[:MAX_INCIDENT_BYTES]
+        else:
+            grouped.setdefault(run, []).append((file_order, blob))
+    for run in incidents:
+        grouped.setdefault(run, [])
     runs = {}
     for run, blobs in sorted(grouped.items()):
-        result = analyse_run(parse_lines([blob for _, blob in sorted(blobs, key=lambda item: item[0])]))
+        result = analyse_run(parse_lines([blob for _, blob in sorted(blobs, key=lambda item: item[0])]),
+                             incidents.get(run))
         if run == "unscoped" and len(result["boot_ids"]) > 1:
             raise ValueError("Logs from several boots have no boot-<n>-<id>/ folder to separate them; "
                              "pass each boot's files separately.")
         runs[run] = result
-    return dict(schema="ts18-startup-authority-timeline/2", runs=runs, input_errors=errors,
+    return dict(schema="ts18-startup-authority-timeline/3", runs=runs, input_errors=errors,
                 note="Observations from captured log lines only; not a functional or device qualification.")
 
 
@@ -507,6 +622,13 @@ def markdown(report: dict) -> str:
         for other in r["browser_outcomes_without_attempt"]:
             out.append(f"- Browser outcome without attempt `{cell(other['package'])}`: {other['result']} "
                        f"phase={other['phase']} reason={other['reason']}")
+        for mask in r["masks"]:
+            out.append(f"- Launcher mask `{short(mask['title'])}` attached at {mask['attached_ms']} ms, "
+                       f"held {mask['hold_ms']} ms, removal: {cell(mask['removal'])}")
+        for sample in r["input_incident_samples"]:
+            seen = ", ".join(f"{w['source']}: {short(w['title'])} {w['trace_state']}" for w in sample["mask_windows"])
+            out.append(f"- Input-incident sample {sample['sample']} at {sample['start_ms']} ms: "
+                       f"{seen or 'no launcher mask window listed'}")
         for f in r["failures"]:
             out.append(f"- Failure ({f['source']}) code `{cell(f['code'])}` at monotonic {f['mono_ms']} ms")
         for note in r["inference"]:
