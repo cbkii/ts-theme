@@ -46,6 +46,7 @@ Consolidated on 18 November 2026: [PR #44](https://github.com/cbkii/ts-theme/pul
 | [WP_LEDGER.md](WP_LEDGER.md) | Implementation versus remaining qualification; no live CI/provenance guarantee |
 | [CONSOLIDATED_TESTING_PLAYBOOK.md](CONSOLIDATED_TESTING_PLAYBOOK.md) | Default final owner-operated campaign and read-only collector |
 | [INTEGRATION_REMEDIATION_2026-11-13.md](INTEGRATION_REMEDIATION_2026-11-13.md) | Review remediation: refused-bind rule, cancel/bounded Play, tap budget, Maps own-screen hold, visibility, staging re-present; deferred evidence |
+| [TS18_FINDINGS_DISPOSITION_2026-12-06.md](TS18_FINDINGS_DISPOSITION_2026-12-06.md) | Evidence-based disposition of December findings at #59 `a9932cc`: retained HOME-input yield, rejected/withdrawn proposals, v3.7 discriminators |
 
 ## Historical investigations and superseded procedures
 

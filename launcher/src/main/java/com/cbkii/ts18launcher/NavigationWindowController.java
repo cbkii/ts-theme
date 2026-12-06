@@ -113,8 +113,17 @@ final class NavigationWindowController {
         updateColdPolicy();
     }
 
-    void cancelAutomaticColdStart() {
+    void cancelAutomaticColdStart() { cancelAutomaticColdStart("unspecified"); }
+
+    /**
+     * Genuine input or departure blocks NEW automatic cold acquisition until a new HOME admission
+     * or an explicit request. Deliberately not narrowed to "navigation-relevant" input: N2 cold
+     * admission dispatches windowingMode 1 before the bridge compacts the task (nav-window.sh), so
+     * an unrequested launch after the driver starts using HOME would briefly cover it.
+     */
+    void cancelAutomaticColdStart(String cause) {
         if (state == State.DESTROYED) return;
+        if (!automaticColdYielded) traceColdYield(cause);
         automaticColdYielded = true;
         // HOME input yields an unfinished automatic launch, not the healthy map already shown.
         // Keep its task, presentation and readiness while blocking any new automatic cold start.
@@ -140,6 +149,17 @@ final class NavigationWindowController {
             pendingReconcile = false;
             needsValidation = true; needsPresentation = true;
             state = State.SUSPENDED;
+            // reconcile() is parked behind the background goal until a new HOME admission, so
+            // the panel must state the blocker now rather than keep an earlier waiting message.
+            // Same preconditions as reconcile()'s automatic-blocker branch only: never replace
+            // N0/fullscreen-only, failure, observation or startup-unavailable panels.
+            if (activeTaskId <= 0 && pendingExplicitRequest == 0 && uiState.canPresentNavigation()
+                    && !isFailureLatched() && !observationOnly && !fullscreenGoal
+                    && !(compactSnapshot.acquisitionEnded && !compactResolved)
+                    && NavigationProvider.ORGANIC_MAPS_INCAR.equals(configuredPackage)
+                    && HomeNavigationSurfacePolicy.NATIVE_WINDOW.equals(configuredMode)
+                    && !"N0".equals(TestingProfiles.navigation(activity)))
+                panel.showStarting(label(configuredPackage), automaticBlockerStatus());
         }
         if (activeOperationId != 0 && manualOperationId != activeOperationId) {
             // Keep the bounded transaction owned until its result/deadline. Destroying an
@@ -162,14 +182,28 @@ final class NavigationWindowController {
         backend.setColdLaunchPolicy(policy, compactSnapshot.automaticExpiry());
     }
 
-    /** Release a renderer-only wait to the existing media lane, then allow compact reconciliation. */
-    void yieldForMediaPreparation() {
-        if (state == State.DESTROYED) return;
-        cancelAutomaticColdStart();
-        desire(Presentation.COMPACT_HOME);
+    /** The actual reason no automatic cold acquisition is being made (no task exists yet). */
+    private String automaticBlockerStatus() {
+        if (compactResolved && !compactSnapshot.enabled) return "Maps automatic startup disabled";
+        // Consent arriving later cannot lift this; only HOME or the panel's own action re-arms it.
+        if (automaticColdYielded) return "Map start paused after input · Tap to show";
+        if (!compactResolved) return "Waiting for Maps startup preference";
+        if (!compactSnapshot.allowsAutomatic(SystemClock.elapsedRealtime())) return "Maps startup permission expired · Retry";
+        return "Waiting for HOME admission";
+    }
+
+    /** One record per yield edge: what input caused it and what it could still affect. */
+    private void traceColdYield(String cause) {
+        MediaEventTrace.record("navigation", "automatic-cold-yield", "cause=" + cause
+                + " state=" + state + " task=" + activeTaskId + " operation=" + activeOperationId
+                + " bootstrap=" + normalBootstrapInFlight + " consent="
+                + (compactSnapshot.consentKnown ? (compactSnapshot.enabled ? "ON" : "OFF") : "UNKNOWN")
+                + " affectsColdStart=" + (activeTaskId <= 0 || normalBootstrapInFlight));
+    }
+
+    private void clearAutomaticColdYield(String cause) {
+        if (automaticColdYielded) MediaEventTrace.record("navigation", "automatic-cold-rearm", "cause=" + cause);
         automaticColdYielded = false;
-        startupPresentationDeferred = true;
-        updateColdPolicy();
     }
 
     /** Order automatic staging only; the controller retains the sole Maps task/launch authority. */
@@ -344,7 +378,7 @@ final class NavigationWindowController {
         if (newHome || overlayReturn) {
             if (desiredPresentation != Presentation.COMPACT_HOME) desire(Presentation.COMPACT_HOME);
             fullscreenGoal = false; fullscreenRequested = false; pendingFullscreenLocation = null;
-            if (newHome) { automaticColdYielded = false; startupDiscoveryPerformed = false; }
+            if (newHome) { clearAutomaticColdYield(explicitHome ? "explicit-home" : "home-return"); startupDiscoveryPerformed = false; }
             if (waitingForHomeFocus) { waitingForHomeFocus = false; clearFailureLatch(); }
             pendingHomeReturn = 0;
         }
@@ -588,11 +622,7 @@ final class NavigationWindowController {
                     if (startupListener != null) startupListener.accept(false, "CONSENT_ACQUISITION_ENDED");
                     return;
                 }
-                panel.showStarting(label(configuredPackage), !compactResolved
-                        ? "Waiting for Maps startup preference"
-                        : !compactSnapshot.enabled ? "Maps automatic startup disabled"
-                        : !compactSnapshot.allowsAutomatic(SystemClock.elapsedRealtime()) ? "Maps startup permission expired · Retry"
-                        : "Waiting for HOME admission");
+                panel.showStarting(label(configuredPackage), automaticBlockerStatus());
                 return;
             }
             startPresent(configuredPackage, component, target, -1);
@@ -1120,7 +1150,7 @@ final class NavigationWindowController {
         explicitNavigation.run();
         desire(Presentation.COMPACT_HOME);
         fullscreenGoal = false; fullscreenRequested = false; pendingFullscreenLocation = null;
-        automaticColdYielded = false; waitingForHomeFocus = false;
+        clearAutomaticColdYield("retry"); waitingForHomeFocus = false;
         beginExplicitRequest();
         if (state == State.DESTROYED) return;
         MediaEventTrace.record("navigation", "retry-request", "transaction=" + activeOperationId);
