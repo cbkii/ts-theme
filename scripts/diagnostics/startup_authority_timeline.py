@@ -157,6 +157,50 @@ def names(package: str) -> re.Pattern:
     return re.compile(r"(?<![\w.])" + re.escape(package) + r"(?![\w.])")
 
 
+def root_work(media: list[dict], nav: list[dict], as_elapsed, origin_ms: int | None) -> dict:
+    """Count root-broker requests and one-shot root helper runs (F15: measure before optimising).
+
+    Minutes are counted from the launcher process start when it was logged, otherwise from the
+    first root event, so startup and later steady-state work can be compared directly."""
+    broker, helper, times = {}, {}, []
+    for entry in media:
+        if entry["surface"] != "root-broker" or entry["event"] not in ("request", "result", "unconfirmed"):
+            continue
+        action = entry["detail"].get("action", "?")
+        row = broker.setdefault(action, dict(requests=0, results=0, unconfirmed=0, max_result_ms=None, codes={}))
+        if entry["event"] == "request":
+            row["requests"] += 1
+            times.append(("broker", entry["elapsed_ms"]))
+        elif entry["event"] == "result":
+            row["results"] += 1
+            code = entry["detail"].get("code", "?")
+            row["codes"][code] = row["codes"].get(code, 0) + 1
+            if entry["detail"].get("elapsedMs", "").isdigit():
+                row["max_result_ms"] = max(row["max_result_ms"] or 0, int(entry["detail"]["elapsedMs"]))
+        else:
+            row["unconfirmed"] += 1
+    for event in nav:
+        if not event["msg"].startswith("helper action="):
+            continue
+        d = kv(event["msg"])
+        row = helper.setdefault(d.get("action", "?"), dict(runs=0, nonzero_exit=0, total_ms=0, max_ms=0))
+        row["runs"] += 1
+        if d.get("exit") not in ("0", None):
+            row["nonzero_exit"] += 1
+        if d.get("elapsedMs", "").isdigit():
+            row["total_ms"] += int(d["elapsedMs"])
+            row["max_ms"] = max(row["max_ms"], int(d["elapsedMs"]))
+        times.append(("helper", as_elapsed(event["mono_ms"])))
+    origin = origin_ms if origin_ms is not None else (min(t for _, t in times) if times else 0)
+    minutes: dict[int, dict] = {}
+    for kind, at in times:
+        bucket = minutes.setdefault((at - origin) // 60000, dict(broker=0, helper=0))
+        bucket[kind] += 1
+    return dict(origin="process.start" if origin_ms is not None else "first-root-event",
+                broker=broker, helper=helper,
+                per_minute=[dict(minute=m, **minutes[m]) for m in sorted(minutes)])
+
+
 def analyse_run(events: list[dict], incident: dict[str, bytes] | None = None) -> dict:
     phases, media, nav = {}, [], []
     offsets, boot_ids, process_starts = [], set(), 0
@@ -334,6 +378,8 @@ def analyse_run(events: list[dict], incident: dict[str, bytes] | None = None) ->
         if first_input is not None and first_dispatch is not None else None,
         masks=masks,
         input_incident_samples=samples,
+        root_work=root_work(media, nav, as_elapsed,
+                            phases["process.start"]["elapsed_ms"] if "process.start" in phases else None),
         inference=inference,
     )
 
@@ -629,6 +675,20 @@ def markdown(report: dict) -> str:
             seen = ", ".join(f"{w['source']}: {short(w['title'])} {w['trace_state']}" for w in sample["mask_windows"])
             out.append(f"- Input-incident sample {sample['sample']} at {sample['start_ms']} ms: "
                        f"{seen or 'no launcher mask window listed'}")
+        work = r["root_work"]
+        if work["broker"] or work["helper"]:
+            out += ["", f"Root work (minutes from {work['origin']}):", "",
+                    "| Kind | action | count | not confirmed / non-zero exit | max ms | codes |", "|---|---|---|---|---|---|"]
+            for action, row in sorted(work["broker"].items()):
+                codes = " ".join(f"{k}:{v}" for k, v in sorted(row["codes"].items()))
+                out.append(f"| broker | `{cell(action)}` | {row['requests']} | {row['unconfirmed']} | "
+                           f"{row['max_result_ms']} | {cell(codes)} |")
+            for action, row in sorted(work["helper"].items()):
+                out.append(f"| helper | `{cell(action)}` | {row['runs']} | {row['nonzero_exit']} | {row['max_ms']} | |")
+            out.append("")
+            out.append("- Per minute (broker/helper): " + ", ".join(
+                f"{m['minute']}: {m['broker']}/{m['helper']}" for m in work["per_minute"]))
+            out.append("")
         for f in r["failures"]:
             out.append(f"- Failure ({f['source']}) code `{cell(f['code'])}` at monotonic {f['mono_ms']} ms")
         for note in r["inference"]:

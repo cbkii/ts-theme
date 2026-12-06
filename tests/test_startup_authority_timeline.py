@@ -348,6 +348,37 @@ MASK_B = 'TS18Ready_10080_' + 'b' * 32
 MASK_C = 'TS18Ready_10080_' + 'c' * 32
 
 
+class RootWorkTest(unittest.TestCase):
+    def test_counts_broker_and_helper_work_per_action_and_minute(self):
+        r = run_of(
+            line(1000, 'TS18Startup', 'phase=process.start elapsed=1000 process=0'),
+            line(1100, 'TS18Startup', 'phase=app.create elapsed=1100 process=100'),
+            line(2000, 'TS18Media', media(2000, 'root-broker', 'request', 'id=1 action=observe epoch=1')),
+            line(2040, 'TS18Media', media(2040, 'root-broker', 'result', 'id=1 action=observe elapsedMs=40 code=FOREGROUND')),
+            line(3000, 'TS18Media', media(3000, 'root-broker', 'request', 'id=2 action=observe epoch=1')),
+            line(5000, 'TS18Media', media(5000, 'root-broker', 'unconfirmed', 'id=2 action=observe')),
+            line(4000, 'TS18Nav', 'helper action=startup-source deadline=9000 method=M2/N2 elapsedMs=310 exit=0'),
+            # 61.5 s is minute 1 from process.start (1.0 s) but minute 0 from the first root event (2.0 s).
+            line(61500, 'TS18Nav', 'helper action=startup-source deadline=70000 method=M2/N2 elapsedMs=90 exit=1'),
+            line(65000, 'TS18Media', media(65000, 'root-broker', 'request', 'id=3 action=return-home epoch=2')),
+            line(65200, 'TS18Media', media(65200, 'root-broker', 'result', 'id=3 action=return-home elapsedMs=200 code=OK')),
+        )
+        work = r['root_work']
+        self.assertEqual('process.start', work['origin'])
+        self.assertEqual(dict(requests=2, results=1, unconfirmed=1, max_result_ms=40, codes={'FOREGROUND': 1}),
+                         work['broker']['observe'])
+        self.assertEqual(1, work['broker']['return-home']['requests'])
+        self.assertEqual(dict(runs=2, nonzero_exit=1, total_ms=400, max_ms=310), work['helper']['startup-source'])
+        # Minute 0 holds the two observe requests and the first helper run; minute 1 the rest.
+        self.assertEqual([dict(minute=0, broker=2, helper=1), dict(minute=1, broker=1, helper=1)], work['per_minute'])
+        self.assertIn('| broker | `observe` | 2 | 1 | 40 | FOREGROUND:1 |', timeline.markdown(
+            dict(note='n', input_errors=[], runs={'r': r})))
+
+    def test_no_root_work_falls_back_quietly(self):
+        work = run_of(line(1000, 'TS18Startup', 'phase=app.create elapsed=1000 process=0'))['root_work']
+        self.assertEqual(dict(origin='first-root-event', broker={}, helper={}, per_minute=[]), work)
+
+
 class MaskIncidentTest(unittest.TestCase):
     def trace(self):
         return '\n'.join([
