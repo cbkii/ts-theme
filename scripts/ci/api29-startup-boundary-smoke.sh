@@ -135,10 +135,12 @@ adb shell am force-stop com.cbkii.ts18launcher
 adb shell am start -W -n com.cbkii.ts18launcher/.LauncherActivity > "$proof/input-boundary.txt"
 input_pid=$(launcher_pid)
 [[ $input_pid =~ ^[0-9]+$ ]]
-adb shell am start -W -f 0x10040000 -a android.settings.SETTINGS >> "$proof/input-boundary.txt"
-adb shell am start -W -n com.cbkii.ts18launcher/.LauncherActivity >> "$proof/input-boundary.txt"
-adb shell am start -W -a android.settings.SETTINGS >> "$proof/input-boundary.txt"
-adb shell am start -W -n com.cbkii.ts18launcher/.LauncherActivity >> "$proof/input-boundary.txt"
+{
+  adb shell am start -W -f 0x10040000 -a android.settings.SETTINGS
+  adb shell am start -W -n com.cbkii.ts18launcher/.LauncherActivity
+  adb shell am start -W -a android.settings.SETTINGS
+  adb shell am start -W -n com.cbkii.ts18launcher/.LauncherActivity
+} >> "$proof/input-boundary.txt"
 [[ $(launcher_pid) == "$input_pid" ]] || { echo 'F01: launcher process changed; input proof is void.' >&2; exit 1; }
 if [[ $(first_input "$input_pid") != 0 ]]; then
   echo 'F01: an Activity launch was recorded as driver input.' >&2; exit 1
