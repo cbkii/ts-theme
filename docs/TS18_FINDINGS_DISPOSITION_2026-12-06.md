@@ -27,21 +27,30 @@ Evidence labels: **static** (current repository source), **AOSP** (Android 10 `a
 - Consent: the measured consent-receipt-to-dispatch interval against the 8 s receipt.
 - Cold Music bind: the server-side sequence (framework admission → process → `onCreate` → `onBind` → `onGetRoot` → token) for the first failed browser connect.
 
-The first three items can be extracted offline with the read-only analyser:
+All four items can be extracted offline with the read-only analyser:
 
 ```bash
 python3 -I scripts/diagnostics/startup_authority_timeline.py TS18-Validation-v3.7.0-<run>.tar.gz --output timeline.md
 ```
 
-It reads only `target-logcat-*.txt` from `boot-<n>-<id>/` folders (a reassembled archive, an evidence directory or individual files). It parses only the launcher's `TS18Startup`, `TS18Media` and `TS18Nav` lines and writes Markdown plus JSON for each boot:
+It reads only `target-logcat-*.txt` and `framework-admission-*.txt` from `boot-<n>-<id>/` folders (a reassembled archive, an evidence directory or individual files). It parses:
+
+- the launcher's `TS18Startup`, `TS18Media` and `TS18Nav` lines;
+- the source app's `TS18Browser` service phases;
+- only those `ActivityManager`, `MediaBrowser` and `MBServiceCompat` lines that concern the package the launcher tried to connect.
+
+It writes Markdown plus JSON for each boot:
 
 - startup phases;
 - helper cold-launch mode and the fullscreen-phase duration up to the matching `windowed … transaction=` result;
 - consent age at dispatch against the 8 s window;
 - yield and re-arm causes, on builds that trace them;
-- helper and controller failure codes.
+- helper and controller failure codes;
+- each browser connect attempt (`m2/start-diagnostic`), ordered against process start, server create/token/bind/root, client `onConnectFailed` and the outcome.
 
 Its inference lines are interpretations and do not count as qualification. Maps, location and notification lines are never copied. Durations measured between `TS18Nav` lines use logcat's monotonic clock; the reported elapsed−monotonic offset range shows whether a suspend separated them.
+
+Collector gap (source-verified, not changed in v3.7): `androidx.media` 1.8.0 logs `MediaBrowserServiceCompat` events under the tag `MBServiceCompat`. The v3.7 `framework` stream filters on `MediaBrowserServiceCompat`, so it never captures the server's `No root for client` line. A failed bind that shows a `phase=root` line followed by client `onConnectFailed` therefore cannot separate a null root from a failed `onConnect` delivery. The next collector revision should add `MBServiceCompat:I` under its own version, leaving the v3.7 module bytes unchanged.
 
 ## Test-environment note
 

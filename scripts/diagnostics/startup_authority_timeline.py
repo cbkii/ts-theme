@@ -2,10 +2,12 @@
 """Read-only startup-authority timeline for TS18 physical-validation logcat captures.
 
 Input: a reassembled v3.x ``.tar.gz``, an evidence directory holding ``boot-<n>-<id>/``
-folders, or one or more plain ``target-logcat-*.txt`` files captured with
-``-v threadtime -v monotonic``. No device access; nothing is modified.
+folders, or one or more plain ``target-logcat-*.txt`` / ``framework-admission-*.txt``
+files captured with ``-v threadtime -v monotonic``. No device access; nothing is modified.
 
-Only launcher-owned tags (TS18Startup, TS18Media, TS18Nav) are parsed. Map, location,
+Parsed: launcher tags (TS18Startup, TS18Media, TS18Nav), the source app's TS18Browser
+service phases, and only those MediaBrowser/MBServiceCompat/ActivityManager lines that
+describe a browser bind of the package the launcher tried to connect. Map, location,
 account and notification content is never copied into the report. Every derived
 value is an OBSERVATION from log lines; the ``inference`` fields are labelled
 interpretations, not verdicts, and none of them is a functional PASS.
@@ -26,10 +28,13 @@ from typing import Iterable, Iterator
 
 MAX_LOG_BYTES = 64 * 1024 * 1024
 CONSENT_WINDOW_MS = 8000  # CompactStartupClient snapshot lifetime (sampledAt + 8000)
-TAGS = {"TS18Startup", "TS18Media", "TS18Nav"}
+TAGS = {"TS18Startup", "TS18Media", "TS18Nav", "TS18Browser", "MediaBrowser", "MBServiceCompat"}
+# ActivityManager is high-volume; keep only bind/admission lines, matched to a package later.
+AM_KEEP = ("Start proc ", "Background start not allowed", "Unable to start service", "Process ")
+BIND_WINDOW_MS = 30000
 LINE = re.compile(r"^\s*(\d+)\.(\d+)\s+(\d+)\s+(\d+)\s+([VDIWEF])\s+(\S+?)\s*:\s(.*)$")
 RUN_DIR = re.compile(r"boot-([123])-([0-9a-f-]{8,64})")
-LOG_FILE = re.compile(r"target-logcat-(\d+)\.txt")
+LOG_FILE = re.compile(r"(target-logcat|framework-admission)-(\d+)\.txt")
 PHASE = re.compile(r"^phase=([a-z0-9._-]+) elapsed=(\d+) process=(-?\d+)(?: (.*))?$")
 MEDIA = re.compile(r"^(\d+)ms ([^/ ]+)/(\S+)(?: · (.*?))?(?: uid=\d+)?$")
 KV = re.compile(r"([A-Za-z_]+)=(\S+)")
@@ -49,16 +54,20 @@ def run_key(parts: Iterable[str]) -> str:
     return "unscoped"
 
 
-def iter_logs(paths: list[Path]) -> Iterator[tuple[str, int, bytes]]:
-    """Yield (run, file-order, bytes) for every target-logcat file, bounded per file."""
+def order(match: re.Match) -> tuple[str, int]:
+    return match.group(1), int(match.group(2))
+
+
+def iter_logs(paths: list[Path]) -> Iterator[tuple[str, tuple[str, int], bytes]]:
+    """Yield (run, file-order, bytes) for every captured logcat file, bounded per file."""
     for path in paths:
         if path.is_file() and LOG_FILE.fullmatch(path.name):
-            yield run_key(path.resolve().parts), int(LOG_FILE.fullmatch(path.name).group(1)), _read(path)
+            yield run_key(path.resolve().parts), order(LOG_FILE.fullmatch(path.name)), _read(path)
         elif path.is_dir():
-            for file in sorted(path.rglob("target-logcat-*.txt")):
+            for file in sorted(path.rglob("*.txt")):
                 match = LOG_FILE.fullmatch(file.name)
                 if match and file.is_file() and not file.is_symlink():
-                    yield run_key(file.relative_to(path).parts), int(match.group(1)), _read(file)
+                    yield run_key(file.relative_to(path).parts), order(match), _read(file)
         elif path.is_file():
             with tarfile.open(path, "r:*") as tar:
                 for member in tar:
@@ -68,7 +77,7 @@ def iter_logs(paths: list[Path]) -> Iterator[tuple[str, int, bytes]]:
                         continue
                     handle = tar.extractfile(member)
                     if handle is not None:
-                        yield run_key(parts), int(match.group(1)), handle.read(MAX_LOG_BYTES)
+                        yield run_key(parts), order(match), handle.read(MAX_LOG_BYTES)
         else:
             raise FileNotFoundError(path)
 
@@ -84,7 +93,10 @@ def parse_lines(blobs: list[bytes]) -> list[dict]:
     for blob in blobs:
         for raw in blob.decode("utf-8", "replace").splitlines():
             match = LINE.match(raw)
-            if not match or match.group(6) not in TAGS:
+            if not match:
+                continue
+            tag, msg = match.group(6), match.group(7)
+            if tag not in TAGS and not (tag == "ActivityManager" and msg.startswith(AM_KEEP)):
                 continue
             key = raw.strip()
             if key in seen:
@@ -121,8 +133,8 @@ def analyse_run(events: list[dict]) -> dict:
             if match:
                 offsets.append(int(match.group(1)) - event["mono_ms"])
                 media.append(dict(elapsed_ms=int(match.group(1)), mono_ms=event["mono_ms"], surface=match.group(2),
-                                  event=match.group(3), detail=kv(match.group(4))))
-        else:
+                                  event=match.group(3), detail=kv(match.group(4)), text=match.group(4) or ""))
+        elif event["tag"] == "TS18Nav":
             nav.append(event)
 
     offset = (sorted(offsets)[len(offsets) // 2]) if offsets else 0
@@ -197,6 +209,11 @@ def analyse_run(events: list[dict]) -> dict:
         inference.append("A cold launch occurred outside the 8 s consent window; check clock divergence "
                          "(clock_offset_ms) before treating this as a defect.")
 
+    binds = browser_binds(media, [e for e in events if e["tag"] not in ("TS18Startup", "TS18Media", "TS18Nav")])
+    for bind in binds:
+        if bind["inference"]:
+            inference.append(f"Browser attempt {bind['attempt']} ({bind['package']}): {bind['inference']}")
+
     return dict(
         boot_ids=sorted(boot_ids),
         clock_offset_ms=dict(min=min(offsets), median=offset, max=max(offsets)) if offsets else None,
@@ -207,21 +224,125 @@ def analyse_run(events: list[dict]) -> dict:
         consent_values_observed=consent_values,
         yields=yields,
         failures=failures,
+        browser_binds=binds,
         first_launch_minus_first_input_ms=(first_launch - first_input)
         if first_input is not None and first_launch is not None else None,
         inference=inference,
     )
 
 
+START_PROC = re.compile(r"^Start proc (\d+):([^/\s]+)/\S+ for (\S+)")
+
+
+def classify_bind_line(event: dict, package: str) -> str | None:
+    """Label one framework/server line for the attempted package; None when unrelated."""
+    tag, msg = event["tag"], event["msg"]
+    if tag == "TS18Browser":
+        d = kv(msg)
+        phase = d.get("phase")
+        if phase == "create":
+            return "server:create"
+        if phase == "token":
+            return f"server:token ready={d.get('ready')}"
+        if phase == "bind":
+            return f"server:bind binder={d.get('binder')} token={d.get('token')}"
+        if phase == "root":
+            return f"server:root token={d.get('token')}"
+        return None
+    if package not in msg:
+        return None
+    if tag == "ActivityManager":
+        match = START_PROC.match(msg)
+        if match and match.group(2).split(":")[0] == package:
+            return f"framework:start-proc pid={match.group(1)} for={match.group(3)}"
+        if msg.startswith("Background start not allowed"):
+            return "framework:background-start-denied"
+        if msg.startswith("Unable to start service"):
+            return "framework:unable-to-start-service"
+        if msg.startswith("Process ") and "has died" in msg:
+            return "framework:process-died"
+        return None
+    if tag == "MediaBrowser":
+        if msg.startswith("Failed binding to service"):
+            return "client:bindService-failed"
+        if msg.startswith("onConnectFailed for"):
+            return "client:onConnectFailed"
+        return None
+    if tag == "MBServiceCompat":
+        if msg.startswith("No root for client"):
+            return "server:no-root"
+        if msg.startswith("Calling onConnect() failed"):
+            return "server:onConnect-delivery-failed"
+    return None
+
+
+def browser_binds(media: list[dict], lines: list[dict]) -> list[dict]:
+    """Order each launcher browser connect attempt against framework and server evidence."""
+    attempts = []
+    for m in media:
+        if m["surface"] != "m2" or m["event"] != "start-diagnostic" or not m["text"]:
+            continue
+        package, detail = m["text"].split()[0], kv(m["text"])
+        if detail.get("phase") == "connect-request":
+            attempts.append(dict(package=package, attempt=detail.get("attempt"), mono_ms=m["mono_ms"],
+                                 outcome=None, steps=[]))
+        elif "outcome" in detail:
+            target = next((a for a in reversed(attempts) if a["package"] == package and a["outcome"] is None
+                           and (detail.get("attempt") in (None, a["attempt"]))), None)
+            if target is not None:
+                target["outcome"] = dict(result=detail["outcome"], phase=detail.get("phase"),
+                                         elapsed_ms=detail.get("elapsedMs"), at_ms=m["mono_ms"] - target["mono_ms"])
+    for index, attempt in enumerate(attempts):
+        begin = attempt["mono_ms"]
+        end = begin + BIND_WINDOW_MS
+        if index + 1 < len(attempts):
+            end = min(end, attempts[index + 1]["mono_ms"])
+        # TS18Browser lines carry no package; when the package's process start is visible,
+        # attribute them only to that pid.
+        pids = [int(m.group(1)) for line in lines if line["tag"] == "ActivityManager" and line["mono_ms"] < end
+                for m in [START_PROC.match(line["msg"])] if m and m.group(2).split(":")[0] == attempt["package"]]
+        attempt["server_pid"] = pids[-1] if pids else None
+        for line in lines:
+            if begin <= line["mono_ms"] < end:
+                if line["tag"] == "TS18Browser" and pids and line["pid"] != pids[-1]:
+                    continue
+                label = classify_bind_line(line, attempt["package"])
+                if label:
+                    attempt["steps"].append(dict(at_ms=line["mono_ms"] - begin, step=label))
+        labels = [s["step"].split()[0] for s in attempt["steps"]]
+        result = attempt["outcome"]["result"] if attempt["outcome"] else None
+        note = ""
+        if result == "failed":
+            if "server:no-root" in labels:
+                note = "the service returned no root for the launcher."
+            elif "server:root" in labels and "client:onConnectFailed" in labels:
+                note = ("the service was bound and asked for a root, then the client saw onConnectFailed; "
+                        "consistent with a null root or failed onConnect delivery (MBServiceCompat lines "
+                        "are needed to separate them).")
+            elif "server:bind" in labels:
+                note = "the service was bound but the failure came before or without a root request."
+            elif "framework:background-start-denied" in labels:
+                note = "the framework denied the background service start."
+            elif "client:bindService-failed" in labels:
+                note = "bindService itself failed on the client."
+            elif "server:create" not in labels:
+                note = ("no server-side create/bind evidence inside the window; the failure precedes "
+                        "the service or its lines were not captured.")
+        elif result is None:
+            note = "no outcome logged for this attempt inside the capture."
+        attempt["inference"] = note
+    return attempts
+
+
 def analyse(paths: list[Path]) -> dict:
-    grouped: dict[str, list[tuple[int, bytes]]] = {}
+    grouped: dict[str, list[tuple[tuple[str, int], bytes]]] = {}
     for run, order, blob in iter_logs(paths):
         grouped.setdefault(run, []).append((order, blob))
     runs = {}
     for run, blobs in sorted(grouped.items()):
         runs[run] = analyse_run(parse_lines([blob for _, blob in sorted(blobs, key=lambda item: item[0])]))
     return dict(schema="ts18-startup-authority-timeline/1", runs=runs,
-                note="Observations from launcher log lines only; not a functional or device qualification.")
+                note="Observations from captured log lines only; not a functional or device qualification.")
 
 
 def markdown(report: dict) -> str:
@@ -246,6 +367,13 @@ def markdown(report: dict) -> str:
         for y in r["yields"]:
             out.append(f"- `{y['event']}` at {y['elapsed_ms']} ms cause={y['cause']} "
                        f"affectsColdStart={y['affects_cold_start']}")
+        for bind in r["browser_binds"]:
+            outcome = bind["outcome"] or {}
+            out.append(f"- Browser connect `{bind['package']}` attempt {bind['attempt']}: "
+                       f"outcome={outcome.get('result')} phase={outcome.get('phase')} "
+                       f"elapsedMs={outcome.get('elapsed_ms')}")
+            for step in bind["steps"]:
+                out.append(f"  - +{step['at_ms']} ms {step['step']}")
         for f in r["failures"]:
             out.append(f"- Failure ({f['source']}) code `{f['code']}` at monotonic {f['mono_ms']} ms")
         for note in r["inference"]:

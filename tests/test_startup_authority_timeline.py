@@ -136,6 +136,68 @@ class StartupAuthorityTimelineTest(unittest.TestCase):
         self.assertFalse(run['consent_at_launch'][0]['within_window'])
         self.assertTrue(any('outside the 8 s consent window' in n for n in run['inference']))
 
+    def test_cold_browser_bind_sequence_is_ordered_across_launcher_framework_and_server(self):
+        component = 'com.tw.media/org.oxycblt.auxio.AuxioService'
+        target = '\n'.join([
+            line(20000, 'TS18Media', media(20000, 'm2', 'start-diagnostic',
+                                           f'com.tw.media phase=connect-request attempt=3 component={component} '
+                                           'caller=uid10080')),
+            line(20420, 'TS18Browser', 'phase=create service=org.oxycblt.auxio.AuxioService', pid=4100),
+            line(20421, 'TS18Browser', 'phase=create service=other.Service', pid=4200),  # foreign pid
+            line(20600, 'TS18Browser', 'phase=token ready=true', pid=4100),
+            line(20610, 'TS18Browser', 'phase=bind service=org.oxycblt.auxio.AuxioService '
+                                       'action=android.media.browse.MediaBrowserService binder=true token=true',
+                 pid=4100),
+            line(20650, 'TS18Browser', 'phase=root client=com.cbkii.ts18launcher uid=10080 token=true', pid=4100),
+            line(20700, 'TS18Media', media(20700, 'm2', 'start-diagnostic',
+                                           'com.tw.media outcome=failed elapsedMs=700 phase=connection-callback '
+                                           f'attempt=3 class=unknown-bind-or-root component={component} '
+                                           'unlocked=true')),
+            line(25000, 'TS18Media', media(25000, 'm2', 'start-diagnostic',
+                                           f'com.tw.media phase=connect-request attempt=4 component={component}')),
+            line(25300, 'TS18Media', media(25300, 'm2', 'start-diagnostic',
+                                           'com.tw.media outcome=connected phase=session-token attempt=4 '
+                                           'elapsedMs=300')),
+        ])
+        framework = '\n'.join([
+            line(20400, 'ActivityManager', f'Start proc 4100:com.tw.media/u0a85 for service {{{component}}}', pid=900),
+            line(20401, 'ActivityManager', 'Start proc 4300:com.example.private/u0a99 for activity {x/.Y}', pid=900),
+            line(20690, 'MediaBrowser', f'onConnectFailed for ComponentInfo{{{component}}}', pid=2100, level='E'),
+            line(20695, 'ActivityManager', 'Displayed com.example.private/.Secret: +1s', pid=900),
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / BOOT1).mkdir()
+            (Path(tmp) / BOOT1 / 'target-logcat-1.txt').write_text(target + '\n')
+            (Path(tmp) / BOOT1 / 'framework-admission-1.txt').write_text(framework + '\n')
+            report = timeline.analyse([Path(tmp)])
+        run = report['runs'][BOOT1]
+        first, second = run['browser_binds']
+        self.assertEqual(first['server_pid'], 4100)
+        self.assertEqual(first['outcome'], dict(result='failed', phase='connection-callback', elapsed_ms='700',
+                                                at_ms=700))
+        self.assertEqual([s['step'] for s in first['steps']], [
+            'framework:start-proc pid=4100 for=service', 'server:create', 'server:token ready=true',
+            'server:bind binder=true token=true', 'server:root token=true', 'client:onConnectFailed'])
+        self.assertEqual(first['steps'][0]['at_ms'], 400)
+        self.assertIn('null root or failed onConnect delivery', first['inference'])
+        self.assertEqual(second['outcome']['result'], 'connected')
+        self.assertEqual(second['inference'], '')
+        rendered = timeline.markdown(report) + json.dumps(report)
+        self.assertNotIn('com.example.private', rendered)
+        self.assertIn('+400 ms framework:start-proc pid=4100 for=service', rendered)
+
+    def test_failed_bind_without_server_evidence_is_not_blamed_on_the_service(self):
+        target = '\n'.join([
+            line(1000, 'TS18Media', media(1000, 'm2', 'start-diagnostic',
+                                          'com.tw.media phase=connect-request attempt=1 component=c/.S')),
+            line(1200, 'TS18Media', media(1200, 'm2', 'start-diagnostic',
+                                          'com.tw.media outcome=failed elapsedMs=200 phase=connection-callback '
+                                          'attempt=1')),
+        ])
+        bind = timeline.analyse_run(timeline.parse_lines([target.encode()]))['browser_binds'][0]
+        self.assertEqual(bind['steps'], [])
+        self.assertIn('precedes the service or its lines were not captured', bind['inference'])
+
 
 if __name__ == '__main__':
     unittest.main()
