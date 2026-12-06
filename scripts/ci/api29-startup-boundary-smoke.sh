@@ -124,5 +124,34 @@ adb shell am instrument -w -e cold_consent 1 \
 grep -Fq 'PASS untrusted cold-consent peer rejected' "$proof/untrusted-peer.txt"
 # Ephemeral fixture signing material and APKs are never uploaded as evidence.
 rm "$proof/fixture.jks" "$proof/cold-peer-unsigned.apk" "$proof/cold-peer.apk"
+# F01: only real input dispatch is driver input. AOSP 10 ActivityStarter sets userLeaving for
+# every launch without FLAG_ACTIVITY_NO_USER_ACTION, and Activity.performUserLeaving() then
+# calls onUserInteraction() on HOME. Neither launch kind may record home.first_input in one
+# launcher process; a real key press must.
+launcher_pid() { adb shell pidof com.cbkii.ts18launcher | tr -d '\r'; }
+first_input() { adb shell logcat -d --pid="$1" -s 'TS18Startup:I' | tr -d '\r' | grep -c 'phase=home.first_input' || true; }
+adb shell am force-stop app.organicmaps.incar
+adb shell am force-stop com.cbkii.ts18launcher
+adb shell am start -W -n com.cbkii.ts18launcher/.LauncherActivity > "$proof/input-boundary.txt"
+input_pid=$(launcher_pid)
+[[ $input_pid =~ ^[0-9]+$ ]]
+adb shell am start -W -f 0x10040000 -a android.settings.SETTINGS >> "$proof/input-boundary.txt"
+adb shell am start -W -n com.cbkii.ts18launcher/.LauncherActivity >> "$proof/input-boundary.txt"
+adb shell am start -W -a android.settings.SETTINGS >> "$proof/input-boundary.txt"
+adb shell am start -W -n com.cbkii.ts18launcher/.LauncherActivity >> "$proof/input-boundary.txt"
+[[ $(launcher_pid) == "$input_pid" ]] || { echo 'F01: launcher process changed; input proof is void.' >&2; exit 1; }
+if [[ $(first_input "$input_pid") != 0 ]]; then
+  echo 'F01: an Activity launch was recorded as driver input.' >&2; exit 1
+fi
+adb shell input keyevent KEYCODE_DPAD_DOWN
+for _ in $(seq 1 25); do
+  [[ $(first_input "$input_pid") == 1 ]] && break
+  sleep 0.2
+done
+if [[ $(first_input "$input_pid") != 1 || $(launcher_pid) != "$input_pid" ]]; then
+  echo 'F01: a real key press was not recorded as driver input.' >&2; exit 1
+fi
+adb shell logcat -d --pid="$input_pid" -s 'TS18Startup:I' 'TS18Media:I' >> "$proof/input-boundary.txt"
+printf 'PASS API29 user-leaving launches are not input; key dispatch is\n' | tee -a "$proof/input-boundary.txt"
 adb shell logcat -d -v brief -s 'TS18Nav:*' > "$proof/probe-log.txt"
-printf 'PASS real API29 broker/dumpsys/HOME/foreign ownership/cold consent/untrusted peer/MediaSession IPC/M2 browser IPC\n'
+printf 'PASS real API29 broker/dumpsys/HOME/foreign ownership/cold consent/untrusted peer/MediaSession IPC/M2 browser IPC/input boundary\n'

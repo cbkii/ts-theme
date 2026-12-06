@@ -20,6 +20,23 @@ class StartupInteractionContractTests(unittest.TestCase):
             self.assertIn("noteUserInteraction(\"", body.group(1))
             self.assertIn("return super." + method + "(event);", body.group(1))
 
+    def test_api29_smoke_proves_user_leaving_is_not_input(self):
+        smoke = (ROOT / "scripts/ci/api29-startup-boundary-smoke.sh").read_text()
+        block = smoke[smoke.index("# F01:"):smoke.index("PASS API29 user-leaving")]
+        no_action = block.index("am start -W -f 0x10040000 -a android.settings.SETTINGS")
+        leaving = block.index("am start -W -a android.settings.SETTINGS")
+        negative = block.index('!= 0 ]]; then')
+        key = block.index("input keyevent KEYCODE_DPAD_DOWN")
+        positive = block.index('!= 1 ||')
+        self.assertLess(no_action, leaving)
+        self.assertLess(leaving, negative)
+        self.assertLess(negative, key)
+        self.assertLess(key, positive)
+        self.assertIn("phase=home.first_input", block)
+        # The first-input mark is once per process, so both checks must prove the same process.
+        self.assertLess(block.index('[[ $(launcher_pid) == "$input_pid" ]]'), negative)
+        self.assertIn('$(launcher_pid) != "$input_pid"', block[positive:])
+
     def test_internal_staging_and_automatic_maps_flags(self):
         script = (ROOT / "launcher/src/main/assets/nav/nav-window.sh").read_text()
         self.assertIn('cold_flags=0x10000000', script)
