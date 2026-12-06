@@ -33,17 +33,22 @@ All four items can be extracted offline with the read-only analyser:
 python3 -I scripts/diagnostics/startup_authority_timeline.py TS18-Validation-v3.7.0-<run>.tar.gz --output timeline.md
 ```
 
-It reads only `target-logcat-*.txt` and `framework-admission-*.txt` from `boot-<n>-<id>/` folders (a reassembled archive, an evidence directory or individual files). It parses:
+It reads only `target-logcat-*.txt` and `framework-admission-*.txt` from `boot-<n>-<id>/` and `boot-followup-<uptime>-<id>/` folders (a reassembled archive, an evidence directory, one boot folder or individual files). Unreadable or truncated archives are reported as input problems, and any partial results are kept. Loose files from different boots are refused. It parses:
 
 - the launcher's `TS18Startup`, `TS18Media` and `TS18Nav` lines;
 - the source app's `TS18Browser` service phases;
-- only those `ActivityManager` and `MediaBrowser` lines that concern the package the launcher tried to connect, and server-side `MediaBrowserService`/`MBServiceCompat` refusals of the launcher (attributed by pid when the process start is visible).
+- only those `ActivityManager` lines that concern the package the launcher tried to connect;
+- only those `MediaBrowser` lines that come from the launcher's own pid;
+- server-side lines (`TS18Browser`, `MediaBrowserService`, `MBServiceCompat`) concerning the launcher as client, attributed to the server package by pid. If that process start was not captured, they are reported as unattributed and are not used for inference.
 
 It writes Markdown plus JSON for each boot:
 
 - startup phases;
-- helper cold-launch mode and the fullscreen-phase duration up to the matching `windowed … transaction=` result;
-- consent age at dispatch against the 8 s window;
+- for each helper cold launch:
+  - the method actually dispatched and the dispatch time, from the last `launch-journal phase=dispatching` line. The `cold launch … mode=` line follows `am start` and can misreport the mode after an option fallback.
+  - whether it was fullscreen-first (N2), and the `am start` duration;
+  - dispatch→`windowed` time. Transaction ids restart for each controller, so matches never cross a reused id.
+- consent age at dispatch against the 8 s window (`sampledAt <= now < sampledAt + 8000`);
 - yield and re-arm causes, on builds that trace them;
 - helper and controller failure codes;
 - each browser connect attempt (`m2/start-diagnostic`), ordered against process start, server create/token/bind/root, client `onConnectFailed` and the outcome.
@@ -52,13 +57,13 @@ Its inference lines are interpretations and do not count as qualification. Maps,
 
 Cold-bind interpretation, verified against the AOSP 10 sources (`MediaBrowser`, `MediaBrowserService`, `IMediaBrowserService.aidl`), androidx.media 1.8.0 and Auxio `b13a0b9`:
 
-- **Route.** On API 29 the launcher's framework `MediaBrowser` reaches Auxio through the framework `MediaBrowserService` delegate inside `MediaBrowserServiceCompat`. A null root is therefore logged under the tag `MediaBrowserService` ("No root for client …"), not `MBServiceCompat`.
+- **Route.** On API 29 the launcher's framework `MediaBrowser` reaches Auxio through the framework `MediaBrowserService` delegate inside `MediaBrowserServiceCompat`. A null root is therefore logged under the tag `MediaBrowserService` ("No root for client …"), not `MBServiceCompat`. androidx's own `MBServiceCompat` "No root" path serves only legacy messenger clients. The v3.7 filter `MediaBrowserServiceCompat` matches neither tag.
 - **Client failure paths.** The client calls `onConnectionFailed` only in two cases:
   - `bindService` returned false (silent) or threw ("Failed binding to service …");
   - the service sent `onConnectFailed`, which the framework service does only for a null `onGetRoot`.
 - **Other outcomes.** A `RemoteException` during `connect` ends as a suspension. A root requested while the session token is unset gets no reply, so the client waits.
 - **Auxio's root.** `getRoot()` is never null. `AuxioService.onGetRoot` rejects only a malformed client identity, so a launcher failure with no server lines most likely means `bindService` returned false.
-- **Binding.** The framework calls `onBind` once per process for each intent, so a missing `phase=bind` on a warm attempt is normal.
+- **Binding.** The framework calls `onBind` once per service instance for each intent; later binds reuse the cached binder. A missing `phase=bind` on a warm attempt is therefore normal, and a recreated service calls `onBind` again.
 - **Collector gap.** The v3.7 `framework` stream filters on `MediaBrowserServiceCompat` and does not capture `MediaBrowserService`. A null root still shows as client `onConnectFailed for …`, which v3.7 does capture. The server line would add the service class. The next collector revision may add `MediaBrowserService:I` under its own version; the v3.7 module bytes stay unchanged.
 
 ## Test-environment note
