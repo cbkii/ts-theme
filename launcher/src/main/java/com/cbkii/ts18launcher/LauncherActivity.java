@@ -114,7 +114,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         root.addView(nativeNavigationPanel);
         navigationWindowController = new NavigationWindowController(this, nativeNavigationPanel);
         navigationWindowController.setExplicitNavigationListener(() ->
-                StartupReadinessCoordinator.get(this).noteExternalNavigation());
+                StartupReadinessCoordinator.get(this).noteExternalNavigation("navigation-request"));
         navigationWindowController.setStartupListener((ready, boundary) ->
                 StartupReadinessCoordinator.get(this).reportNavigation(ready, boundary));
         startupHook = new StartupReadinessCoordinator.NavigationHook() {
@@ -124,9 +124,8 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
             @Override public int taskId() { return navigationWindowController.startupTaskId(); }
             @Override public boolean busy() { return navigationWindowController.startupNavigationBusy(); }
             @Override public void reconcile() { navigationWindowController.reconcileStartup(); }
-            @Override public void cancelAutomaticColdStart() { navigationWindowController.cancelAutomaticColdStart(); }
+            @Override public void cancelAutomaticColdStart(String cause) { navigationWindowController.cancelAutomaticColdStart(cause); }
             @Override public void finishLoaderPresentation() { navigationWindowController.finishLoaderPresentation(); }
-            @Override public void yieldForMediaPreparation() { navigationWindowController.yieldForMediaPreparation(); }
             @Override public void deferAutomaticPresentation(boolean defer) {
                 navigationWindowController.deferAutomaticStartupPresentation(defer);
             }
@@ -154,7 +153,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         readinessLoader = new StartupReadinessLoader(this, root,
                 () -> {
                     StartupReadinessCoordinator coordinator = StartupReadinessCoordinator.get(this);
-                    coordinator.noteUserInteraction();
+                    coordinator.noteUserInteraction("loader-dismiss");
                     coordinator.dismissLoader();
                 });
         loaderUi = new StartupReadinessCoordinator.LoaderUi() {
@@ -320,13 +319,13 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     // prepare-only Activity or automatic map launch must not masquerade as physical input.
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
         if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN)
-            StartupReadinessCoordinator.get(this).noteUserInteraction();
+            StartupReadinessCoordinator.get(this).noteUserInteraction("touch");
         return super.dispatchTouchEvent(event);
     }
 
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
-            StartupReadinessCoordinator.get(this).noteUserInteraction();
+            StartupReadinessCoordinator.get(this).noteUserInteraction("key:" + event.getKeyCode());
         return super.dispatchKeyEvent(event);
     }
 
@@ -334,7 +333,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         int action = event.getActionMasked();
         if (action == android.view.MotionEvent.ACTION_SCROLL
                 || action == android.view.MotionEvent.ACTION_BUTTON_PRESS)
-            StartupReadinessCoordinator.get(this).noteUserInteraction();
+            StartupReadinessCoordinator.get(this).noteUserInteraction("generic-motion");
         return super.dispatchGenericMotionEvent(event);
     }
 
@@ -351,7 +350,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     }
 
     @Override public void onBackPressed() {
-        StartupReadinessCoordinator.get(this).noteUserInteraction();
+        StartupReadinessCoordinator.get(this).noteUserInteraction("back");
         if (StartupReadinessCoordinator.get(this).dismissLoader()) return;
         if (appDrawerPanel != null && appDrawerPanel.isOpen()) { appDrawerPanel.hidePanel(); return; }
         if (launchedAsHome || HomeMode.isDefaultHome(this)) return;
@@ -413,7 +412,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         AutomotiveUi.styleRailButton(this, appsButton, true);
         appsButton.setOnClickListener(v -> toggleAppDrawer());
         appsButton.setOnLongClickListener(v -> {
-            StartupReadinessCoordinator.get(this).noteExternalNavigation();
+            StartupReadinessCoordinator.get(this).noteExternalNavigation("settings");
             startActivity(new Intent(this, SettingsActivity.class));
             return true;
         });
@@ -521,7 +520,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     }
 
     private void radioCommand(MediaListenerService.Command command) {
-        StartupReadinessCoordinator.get(this).noteUserInteraction();
+        StartupReadinessCoordinator.get(this).noteUserInteraction("radio");
         reconcileMediaConfiguration();
         selectSource(MediaSelection.RADIO);
         String radioPackage = RadioProvider.resolvePackage(this);
@@ -537,7 +536,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     }
 
     private void musicCommand(MediaListenerService.Command command) {
-        StartupReadinessCoordinator.get(this).noteUserInteraction();
+        StartupReadinessCoordinator.get(this).noteUserInteraction("music");
         reconcileMediaConfiguration();
         selectSource(MediaSelection.MUSIC);
         String musicPackage = musicControlPackage();
@@ -915,7 +914,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
 
     private void toggleAppDrawer() {
         MediaEventTrace.record("drawer", "open-request");
-        StartupReadinessCoordinator.get(this).noteExternalNavigation();
+        StartupReadinessCoordinator.get(this).noteExternalNavigation("drawer");
         Runnable show = () -> {
             if (!isFinishing() && !isDestroyed()) startActivity(new Intent(this, AppDrawerActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
@@ -1060,7 +1059,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     }
 
     private void launchAfterNavigation(Runnable launch) {
-        StartupReadinessCoordinator.get(this).noteExternalNavigation();
+        StartupReadinessCoordinator.get(this).noteExternalNavigation("app-launch");
         if (navigationWindowController == null) launch.run();
         else navigationWindowController.launchAfterSuspension(launch);
     }
@@ -1078,7 +1077,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     }
 
     private void openPicker(String key) {
-        StartupReadinessCoordinator.get(this).noteExternalNavigation();
+        StartupReadinessCoordinator.get(this).noteExternalNavigation("picker");
         Intent intent = new Intent(this, AppDrawerActivity.class);
         intent.putExtra(AppDrawerActivity.EXTRA_PICK_KEY, key);
         startActivity(intent);

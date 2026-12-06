@@ -61,12 +61,12 @@ public ActivityInfo getActivityInfo(android.content.ComponentName c,int f)throws
             (package / 'Doubles.java').write_text(r'''package com.cbkii.ts18launcher;
 class NavigationWindowBounds {public int left=0,top=100,right=1100,bottom=700;public String toString(){return "0,100,1100,700";}
 public boolean equals(Object o){return o instanceof NavigationWindowBounds;} public int hashCode(){return 1;}}
-class NativeNavigationPanel {int configured;String error="";Runnable retry,fullscreen;
+class NativeNavigationPanel {int configured;String error="",starting="";Runnable retry,fullscreen;
 interface BoundsListener{void onBoundsChanged(NavigationWindowBounds b);} void setBoundsListener(BoundsListener l){}
 NavigationWindowBounds currentBounds(){return new NavigationWindowBounds();} void setAction(String l,Runnable r){fullscreen=r;}
-void setRecoveryActions(Runnable r,Runnable f){} void showStartupUnavailable(Runnable action){error="STARTUP_UNAVAILABLE";retry=action;}void showStarting(String l,String b){} void showConfigured(String d,Runnable r){configured++;fullscreen=r;}
+void setRecoveryActions(Runnable r,Runnable f){} void showStartupUnavailable(Runnable action){error="STARTUP_UNAVAILABLE";retry=action;}void showStarting(String l,String b){starting=b;} void showConfigured(String d,Runnable r){configured++;fullscreen=r;}
 void showFailure(String d,Runnable r,Runnable f){error=d;retry=r;fullscreen=f;} void showUnavailable(String d,Runnable r){}
-void showFullscreenOnly(String d,Runnable r){} }
+void showFullscreenOnly(String d,Runnable r){starting="FSONLY:"+d;} }
 class CompactStartupClient {static void suppressForBoot(android.app.Activity a){} static boolean automaticAllowed(android.app.Activity a){return true;}
 static CompactStartupClient latest;static Snapshot next=Snapshot.known();
 static final class Snapshot {final boolean compatible,enabled,rendererReady,consentKnown,providerAvailable;boolean acquisitionEnded;final int task;final int pid=1,activityInstance=1;static boolean fresh=true;
@@ -82,7 +82,10 @@ static String mode(android.app.Activity a){return NATIVE_WINDOW;}}
 class LauncherPrefs {static final String KEY_NAV="nav";static String packageFor(android.app.Activity a,String k){return "app.organicmaps.incar";}}
 class AppResolver {static String labelFor(android.app.Activity a,String p,String f){return p;}}
 class AndroidUserId {static int current(){return 0;}}
-class MediaEventTrace {static void record(String a,String b,String... c){}}
+class MediaEventTrace {static final java.util.List<String> events=new java.util.ArrayList<>();
+static void record(String a,String b,String... c){events.add(a+" "+b+(c.length>0?" "+c[0]:""));}
+static boolean has(String s){return events.stream().anyMatch(e->e.contains(s));}
+static long count(String s){return events.stream().filter(e->e.contains(s)).count();}}
 class TestingProfiles {static String nav="N1";static String navigation(android.app.Activity a){return nav;}
 static String transition(android.app.Activity a){return "bridge";}static boolean retainCompact(android.app.Activity a){return false;}}
 class NavigationProvider {static final String ORGANIC_MAPS_INCAR="app.organicmaps.incar";static int launches;
@@ -108,7 +111,7 @@ public void returnHome(String p,int task,String h,int ht,Callback cb){homeReturn
 public void backgroundFullscreen(String p,int t,String h,int ht,boolean e,Callback cb){departures++;cb.onResult(good());}
 public void suspend(String p,int t,String h,int ht,Callback cb){suspends++;cb.onResult(good());}public void destroy(){}
 static void reset(){pendingThenReady=false;CompactStartupClient.Snapshot.fresh=true;CompactStartupClient.next=CompactStartupClient.Snapshot.known();coldPolicy="";presents=resumes=verifies=fullscreens=statuses=departures=suspends=homeReturns=returnedTask=0;delayed=holdFullscreen=peerResume=peerVerify=holdStatus=false;held=heldStatus=null;TestingProfiles.nav="N1";fullscreenCode="ROOT_UNAVAILABLE";android.app.Activity.focused=true;alwaysMiss=resumeMiss=bootstrapMode=statusAbsentOnce=resumeUserActivity=verifyHidden=false;statusTop=null;first="TASK_OBSERVATION_UNCERTAIN";
-NavigationProvider.launches=0;workMs=0;android.os.SystemClock.now=1000;android.view.View.jobs.clear();}}
+NavigationProvider.launches=0;MediaEventTrace.events.clear();workMs=0;android.os.SystemClock.now=1000;android.view.View.jobs.clear();}}
 ''')
             (package / 'Harness.java').write_text(r'''package com.cbkii.ts18launcher;
 public class Harness {
@@ -296,13 +299,6 @@ public static void main(String[] args)throws Exception{
  CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();
  check(c.startupNavigationReady(),"late frame of an already-presented map was discarded after HOME input");
  check(RawFreeformTaskBackend.presents==presentsBeforeYield&&RawFreeformTaskBackend.resumes==resumesBeforeYield,"accepting renderer evidence mutated the task");c.destroy();
- // Media preparation may release that wait without disabling compact Maps for this HOME.
- RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.first="HIDDEN";
- CompactStartupClient.next=new CompactStartupClient.Snapshot(true,true,false,42);p=new NativeNavigationPanel();c=start(p);
- c.yieldForMediaPreparation();check(!c.startupNavigationBusy(),"media yield held the startup lane");
- CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();check(!c.startupNavigationReady(),"deferred media lane presented Maps");
- c.deferAutomaticStartupPresentation(false);c.reconcileStartup();android.view.View.drain();
- check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==1,"media yield disabled Maps or duplicated launch");c.destroy();
  // Explicit Retry replaces a renderer wait rather than waiting on its stale epoch.
  RawFreeformTaskBackend.reset();RawFreeformTaskBackend.first="HIDDEN";
  CompactStartupClient.next=new CompactStartupClient.Snapshot(true,true,false,42);p=new NativeNavigationPanel();c=start(p);
@@ -380,6 +376,32 @@ public static void main(String[] args)throws Exception{
  c.restorePresentationAfterStaging();android.view.View.drain();
  check(RawFreeformTaskBackend.resumes>resumesBefore&&RawFreeformTaskBackend.presents==1,"hidden/staged map was not re-presented");
  RawFreeformTaskBackend.verifyHidden=false;c.destroy();
+ // Finding A (2026-12-06): genuine input blocks NEW automatic cold acquisition (N2 cold admission is
+ // fullscreen before compaction). The yield is traced once per edge with its first cause, the panel
+ // states the real blocker, and only the panel action or a real HOME return re-arms it.
+ RawFreeformTaskBackend.reset();CompactStartupClient.next=CompactStartupClient.Snapshot.unknown();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
+ c.cancelAutomaticColdStart("music");c.cancelAutomaticColdStart("touch");
+ CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();android.view.View.drain();
+ check(RawFreeformTaskBackend.presents==0&&"deny".equals(RawFreeformTaskBackend.coldPolicy),"yielded HOME admitted an automatic cold launch");
+ check(MediaEventTrace.count("automatic-cold-yield")==1&&MediaEventTrace.has("automatic-cold-yield cause=music")
+         &&MediaEventTrace.has("affectsColdStart=true"),"yield edge not traced once with its first cause: "+MediaEventTrace.events);
+ check(p.starting.startsWith("Map start paused after input"),"yielded panel status misreports its blocker: "+p.starting);
+ retry.invoke(c);android.view.View.drain();
+ check(RawFreeformTaskBackend.presents==1&&MediaEventTrace.has("automatic-cold-rearm cause=retry"),"panel action did not start the yielded map");c.destroy();
+ RawFreeformTaskBackend.reset();CompactStartupClient.next=CompactStartupClient.Snapshot.unknown();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
+ c.cancelAutomaticColdStart("key:87");CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();android.view.View.drain();
+ check(RawFreeformTaskBackend.presents==0,"key yield ignored");
+ c.onHomeVisible();CompactStartupClient.deliver();android.view.View.drain();
+ check(RawFreeformTaskBackend.presents==0&&!MediaEventTrace.has("automatic-cold-rearm"),"duplicate HOME visibility re-armed a yield");
+ c.onHomeStopped();c.onHomeVisible();CompactStartupClient.deliver();android.view.View.drain();
+ check(RawFreeformTaskBackend.presents==1&&MediaEventTrace.has("automatic-cold-rearm cause=home-return"),"real HOME return did not re-arm automatic acquisition");c.destroy();
+ // The yield-edge status must not replace an N0 fullscreen-only panel (or its action).
+ RawFreeformTaskBackend.reset();TestingProfiles.nav="N0";p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
+ check(p.starting.startsWith("FSONLY:"),"N0 baseline panel: "+p.starting);
+ c.cancelAutomaticColdStart("touch");check(p.starting.startsWith("FSONLY:"),"yield status replaced the N0 fullscreen-only panel: "+p.starting);c.destroy();
+ // A yield over an already presented healthy map is not a cold-start blocker.
+ RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
+ c.cancelAutomaticColdStart("touch");check(c.startupNavigationReady()&&MediaEventTrace.has("affectsColdStart=false"),"healthy-map yield misclassified");c.destroy();
  System.out.println("PASS controller acquisition/bootstrap/focus/visibility/budget/lifecycle/fallback");
 }}
 ''')

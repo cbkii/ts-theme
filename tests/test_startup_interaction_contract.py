@@ -17,7 +17,7 @@ class StartupInteractionContractTests(unittest.TestCase):
             body = re.search(r"public boolean " + method + r"\([^)]*\)\s*\{(.*?)\n    \}", source, re.S)
             self.assertIsNotNone(body)
             self.assertIn(event, body.group(1))
-            self.assertIn("noteUserInteraction()", body.group(1))
+            self.assertIn("noteUserInteraction(\"", body.group(1))
             self.assertIn("return super." + method + "(event);", body.group(1))
 
     def test_internal_staging_and_automatic_maps_flags(self):

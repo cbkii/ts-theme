@@ -31,8 +31,9 @@ final class StartupReadinessCoordinator {
         default void refreshEvidence() { }
         default void watchEvidence() { refreshEvidence(); }
         default void cancelAutomaticColdStart() { }
+        /** Same yield with the input/action that caused it, for causal diagnostics only. */
+        default void cancelAutomaticColdStart(String cause) { cancelAutomaticColdStart(); }
         default void finishLoaderPresentation() { }
-        default void yieldForMediaPreparation() { cancelAutomaticColdStart(); }
         /** Masked media staging moved task focus/z-order: re-verify and re-present the map. */
         default void restorePresentationAfterStaging() { }
     }
@@ -329,19 +330,22 @@ final class StartupReadinessCoordinator {
         for (MediaSourceKey key : MediaSourceKey.values()) cancelRecovery(key);
         if (staging != null) staging.cancel();
     }
-    void noteUserInteraction() {
+    void noteUserInteraction() { noteUserInteraction("unspecified"); }
+    /** cause names the input boundary (touch, key:CODE, back, music, ...); diagnostics only. */
+    void noteUserInteraction(String cause) {
         // Only actual input dispatch or an explicit UI action reaches this method.
         yielded = true;
-        if (navigation != null) navigation.cancelAutomaticColdStart();
+        if (navigation != null) navigation.cancelAutomaticColdStart(cause);
         // Do not cancel the existing service-only transaction on ACTION_DOWN;
         // the click may join it. Suspend only an unadmitted passive launch.
         if (staging != null) staging.noteOperatorInput();
         StartupTimeline.mark("home.first_input");
     }
-    void noteExternalNavigation() {
+    void noteExternalNavigation() { noteExternalNavigation("external"); }
+    void noteExternalNavigation(String cause) {
         yielded = true;
         if (staging != null) staging.cancel();
-        if (navigation != null) navigation.cancelAutomaticColdStart();
+        if (navigation != null) navigation.cancelAutomaticColdStart(cause);
     }
     void reportNavigation(boolean success, String boundary) {
         navigationBoundary = boundary;
