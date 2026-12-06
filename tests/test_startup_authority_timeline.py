@@ -179,7 +179,7 @@ class StartupAuthorityTimelineTest(unittest.TestCase):
             'framework:start-proc pid=4100 for=service', 'server:create', 'server:token ready=true',
             'server:bind binder=true token=true', 'server:root token=true', 'client:onConnectFailed'])
         self.assertEqual(first['steps'][0]['at_ms'], 400)
-        self.assertIn('null root or failed onConnect delivery', first['inference'])
+        self.assertIn('onGetRoot returned null', first['inference'])
         self.assertEqual(second['outcome']['result'], 'connected')
         self.assertEqual(second['inference'], '')
         rendered = timeline.markdown(report) + json.dumps(report)
@@ -196,7 +196,28 @@ class StartupAuthorityTimelineTest(unittest.TestCase):
         ])
         bind = timeline.analyse_run(timeline.parse_lines([target.encode()]))['browser_binds'][0]
         self.assertEqual(bind['steps'], [])
-        self.assertIn('precedes the service or its lines were not captured', bind['inference'])
+        self.assertIn('bindService returning false', bind['inference'])
+
+    def test_framework_service_no_root_line_and_unset_token_wait_are_classified(self):
+        target = '\n'.join([
+            line(1000, 'TS18Media', media(1000, 'm2', 'start-diagnostic',
+                                          'com.tw.media phase=connect-request attempt=1 component=c/.S')),
+            line(1100, 'TS18Browser', 'phase=root client=com.cbkii.ts18launcher uid=10080 token=true', pid=4100),
+            line(1101, 'MediaBrowserService', 'No root for client com.cbkii.ts18launcher from service '
+                                              'androidx.media.MediaBrowserServiceCompat$X', pid=4100),
+            line(1102, 'MediaBrowserService', 'No root for client com.other.client from service x.Y', pid=4700),
+            line(1150, 'TS18Media', media(1150, 'm2', 'start-diagnostic',
+                                          'com.tw.media outcome=failed elapsedMs=150 phase=connection-callback '
+                                          'attempt=1')),
+            line(5000, 'TS18Media', media(5000, 'm2', 'start-diagnostic',
+                                          'com.tw.media phase=connect-request attempt=2 component=c/.S')),
+            line(5100, 'TS18Browser', 'phase=root client=com.cbkii.ts18launcher uid=10080 token=false', pid=4100),
+        ])
+        refused, waiting = timeline.analyse_run(timeline.parse_lines([target.encode()]))['browser_binds']
+        self.assertEqual([s['step'] for s in refused['steps']], ['server:root token=true', 'server:no-root'])
+        self.assertIn('onGetRoot returned null', refused['inference'])
+        self.assertIsNone(waiting['outcome'])
+        self.assertIn('session is unset, so the client waits', waiting['inference'])
 
 
 if __name__ == '__main__':

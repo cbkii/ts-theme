@@ -37,7 +37,7 @@ It reads only `target-logcat-*.txt` and `framework-admission-*.txt` from `boot-<
 
 - the launcher's `TS18Startup`, `TS18Media` and `TS18Nav` lines;
 - the source app's `TS18Browser` service phases;
-- only those `ActivityManager`, `MediaBrowser` and `MBServiceCompat` lines that concern the package the launcher tried to connect.
+- only those `ActivityManager` and `MediaBrowser` lines that concern the package the launcher tried to connect, and server-side `MediaBrowserService`/`MBServiceCompat` refusals of the launcher (attributed by pid when the process start is visible).
 
 It writes Markdown plus JSON for each boot:
 
@@ -50,7 +50,16 @@ It writes Markdown plus JSON for each boot:
 
 Its inference lines are interpretations and do not count as qualification. Maps, location and notification lines are never copied. Durations measured between `TS18Nav` lines use logcat's monotonic clock; the reported elapsed−monotonic offset range shows whether a suspend separated them.
 
-Collector gap (source-verified, not changed in v3.7): `androidx.media` 1.8.0 logs `MediaBrowserServiceCompat` events under the tag `MBServiceCompat`. The v3.7 `framework` stream filters on `MediaBrowserServiceCompat`, so it never captures the server's `No root for client` line. A failed bind that shows a `phase=root` line followed by client `onConnectFailed` therefore cannot separate a null root from a failed `onConnect` delivery. The next collector revision should add `MBServiceCompat:I` under its own version, leaving the v3.7 module bytes unchanged.
+Cold-bind interpretation, verified against the AOSP 10 sources (`MediaBrowser`, `MediaBrowserService`, `IMediaBrowserService.aidl`), androidx.media 1.8.0 and Auxio `b13a0b9`:
+
+- **Route.** On API 29 the launcher's framework `MediaBrowser` reaches Auxio through the framework `MediaBrowserService` delegate inside `MediaBrowserServiceCompat`. A null root is therefore logged under the tag `MediaBrowserService` ("No root for client …"), not `MBServiceCompat`.
+- **Client failure paths.** The client calls `onConnectionFailed` only in two cases:
+  - `bindService` returned false (silent) or threw ("Failed binding to service …");
+  - the service sent `onConnectFailed`, which the framework service does only for a null `onGetRoot`.
+- **Other outcomes.** A `RemoteException` during `connect` ends as a suspension. A root requested while the session token is unset gets no reply, so the client waits.
+- **Auxio's root.** `getRoot()` is never null. `AuxioService.onGetRoot` rejects only a malformed client identity, so a launcher failure with no server lines most likely means `bindService` returned false.
+- **Binding.** The framework calls `onBind` once per process for each intent, so a missing `phase=bind` on a warm attempt is normal.
+- **Collector gap.** The v3.7 `framework` stream filters on `MediaBrowserServiceCompat` and does not capture `MediaBrowserService`. A null root still shows as client `onConnectFailed for …`, which v3.7 does capture. The server line would add the service class. The next collector revision may add `MediaBrowserService:I` under its own version; the v3.7 module bytes stay unchanged.
 
 ## Test-environment note
 

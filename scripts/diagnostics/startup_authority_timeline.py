@@ -6,7 +6,7 @@ folders, or one or more plain ``target-logcat-*.txt`` / ``framework-admission-*.
 files captured with ``-v threadtime -v monotonic``. No device access; nothing is modified.
 
 Parsed: launcher tags (TS18Startup, TS18Media, TS18Nav), the source app's TS18Browser
-service phases, and only those MediaBrowser/MBServiceCompat/ActivityManager lines that
+service phases, and only those MediaBrowser/MediaBrowserService/MBServiceCompat/ActivityManager lines that
 describe a browser bind of the package the launcher tried to connect. Map, location,
 account and notification content is never copied into the report. Every derived
 value is an OBSERVATION from log lines; the ``inference`` fields are labelled
@@ -28,10 +28,13 @@ from typing import Iterable, Iterator
 
 MAX_LOG_BYTES = 64 * 1024 * 1024
 CONSENT_WINDOW_MS = 8000  # CompactStartupClient snapshot lifetime (sampledAt + 8000)
-TAGS = {"TS18Startup", "TS18Media", "TS18Nav", "TS18Browser", "MediaBrowser", "MBServiceCompat"}
+TAGS = {"TS18Startup", "TS18Media", "TS18Nav", "TS18Browser", "MediaBrowser", "MediaBrowserService",
+        "MBServiceCompat"}
 # ActivityManager is high-volume; keep only bind/admission lines, matched to a package later.
 AM_KEEP = ("Start proc ", "Background start not allowed", "Unable to start service", "Process ")
 BIND_WINDOW_MS = 30000
+SERVER_TAGS = ("TS18Browser", "MediaBrowserService", "MBServiceCompat")
+LAUNCHER = "com.cbkii.ts18launcher"
 LINE = re.compile(r"^\s*(\d+)\.(\d+)\s+(\d+)\s+(\d+)\s+([VDIWEF])\s+(\S+?)\s*:\s(.*)$")
 RUN_DIR = re.compile(r"boot-([123])-([0-9a-f-]{8,64})")
 LOG_FILE = re.compile(r"(target-logcat|framework-admission)-(\d+)\.txt")
@@ -249,6 +252,14 @@ def classify_bind_line(event: dict, package: str) -> str | None:
         if phase == "root":
             return f"server:root token={d.get('token')}"
         return None
+    # A framework MediaBrowser client on API29 reaches a MediaBrowserServiceCompat through its
+    # framework MediaBrowserService delegate, which logs under "MediaBrowserService".
+    if tag in ("MediaBrowserService", "MBServiceCompat"):
+        if msg.startswith(f"No root for client {LAUNCHER} "):
+            return "server:no-root"
+        if msg.startswith("Calling onConnect() failed") and f"pkg={LAUNCHER}" in msg:
+            return "server:onConnect-delivery-failed"
+        return None
     if package not in msg:
         return None
     if tag == "ActivityManager":
@@ -264,15 +275,12 @@ def classify_bind_line(event: dict, package: str) -> str | None:
         return None
     if tag == "MediaBrowser":
         if msg.startswith("Failed binding to service"):
-            return "client:bindService-failed"
+            return "client:bindService-threw"
         if msg.startswith("onConnectFailed for"):
             return "client:onConnectFailed"
+        if msg.startswith("RemoteException during connect for"):
+            return "client:connect-remote-exception"
         return None
-    if tag == "MBServiceCompat":
-        if msg.startswith("No root for client"):
-            return "server:no-root"
-        if msg.startswith("Calling onConnect() failed"):
-            return "server:onConnect-delivery-failed"
     return None
 
 
@@ -297,14 +305,14 @@ def browser_binds(media: list[dict], lines: list[dict]) -> list[dict]:
         end = begin + BIND_WINDOW_MS
         if index + 1 < len(attempts):
             end = min(end, attempts[index + 1]["mono_ms"])
-        # TS18Browser lines carry no package; when the package's process start is visible,
-        # attribute them only to that pid.
+        # Server-process lines (TS18Browser, MediaBrowserService, MBServiceCompat) do not name the
+        # server package; when the package's process start is visible, attribute them by pid.
         pids = [int(m.group(1)) for line in lines if line["tag"] == "ActivityManager" and line["mono_ms"] < end
                 for m in [START_PROC.match(line["msg"])] if m and m.group(2).split(":")[0] == attempt["package"]]
         attempt["server_pid"] = pids[-1] if pids else None
         for line in lines:
             if begin <= line["mono_ms"] < end:
-                if line["tag"] == "TS18Browser" and pids and line["pid"] != pids[-1]:
+                if line["tag"] in SERVER_TAGS and pids and line["pid"] != pids[-1]:
                     continue
                 label = classify_bind_line(line, attempt["package"])
                 if label:
@@ -312,24 +320,29 @@ def browser_binds(media: list[dict], lines: list[dict]) -> list[dict]:
         labels = [s["step"].split()[0] for s in attempt["steps"]]
         result = attempt["outcome"]["result"] if attempt["outcome"] else None
         note = ""
+        # AOSP 10 MediaBrowser calls onConnectionFailed only when bindService returns false or
+        # throws (before the server is involved), or when the service sends onConnectFailed,
+        # which the framework MediaBrowserService does only for a null onGetRoot.
         if result == "failed":
-            if "server:no-root" in labels:
-                note = "the service returned no root for the launcher."
-            elif "server:root" in labels and "client:onConnectFailed" in labels:
-                note = ("the service was bound and asked for a root, then the client saw onConnectFailed; "
-                        "consistent with a null root or failed onConnect delivery (MBServiceCompat lines "
-                        "are needed to separate them).")
-            elif "server:bind" in labels:
-                note = "the service was bound but the failure came before or without a root request."
-            elif "framework:background-start-denied" in labels:
-                note = "the framework denied the background service start."
-            elif "client:bindService-failed" in labels:
-                note = "bindService itself failed on the client."
-            elif "server:create" not in labels:
-                note = ("no server-side create/bind evidence inside the window; the failure precedes "
-                        "the service or its lines were not captured.")
+            if "server:no-root" in labels or "client:onConnectFailed" in labels:
+                note = ("the service refused the client: onGetRoot returned null (AOSP 10 sends "
+                        "onConnectFailed only for a null root).")
+            elif "client:bindService-threw" in labels:
+                note = "bindService threw on the client before the service was involved."
+            elif any(label.startswith("server:") for label in labels):
+                note = ("server lines exist but no refusal was logged; AOSP 10 has no other failure "
+                        "path after binding, so check capture completeness or attempt overlap.")
+            else:
+                note = ("no server or refusal evidence: consistent with bindService returning false "
+                        "on the client (silent in AOSP 10), or with service lines that were not captured.")
         elif result is None:
-            note = "no outcome logged for this attempt inside the capture."
+            if "client:connect-remote-exception" in labels:
+                note = "connect failed with a RemoteException; the framework reports this as a suspension."
+            elif any(s["step"] == "server:root token=false" for s in attempt["steps"]):
+                note = ("the root was requested before the session token existed; the framework service "
+                        "sends no onConnect while its session is unset, so the client waits.")
+            else:
+                note = "no outcome logged for this attempt inside the capture."
         attempt["inference"] = note
     return attempts
 
