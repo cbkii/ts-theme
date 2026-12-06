@@ -47,6 +47,8 @@ final class DirectTestKit {
         String itemId = "";
         String title = "";
         String subtitle = "";
+        long positionMs = -1L;
+        long positionUpdatedMs = -1L;
         boolean deadlinePlay;
         long dispatchedDeadline;
         boolean acceptDispatch = true;
@@ -69,10 +71,15 @@ final class DirectTestKit {
             itemId = id; title = nextTitle; subtitle = nextSubtitle; return this;
         }
         FakeSession actions(long next) { actions = next; return this; }
+        /** PlaybackState position and the elapsedRealtime of that update; -1 means unpublished. */
+        FakeSession position(long position, long updatedElapsedMs) {
+            positionMs = position; positionUpdatedMs = updatedElapsedMs; return this;
+        }
 
         @Override public Object token() { return token; }
         @Override public SessionObservation read() {
-            return new SessionObservation(token, packageName, state, actions, itemId, title, subtitle, deadlinePlay, false);
+            return new SessionObservation(token, packageName, state, actions, itemId, title, subtitle, deadlinePlay, false,
+                    "", positionMs, positionUpdatedMs);
         }
         @Override public void watch(Runnable changed, Runnable ended) {
             watches++; onChanged = changed; onEnded = ended;
