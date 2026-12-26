@@ -13,7 +13,7 @@ class StartupRuntimeTests(unittest.TestCase):
         if not shutil.which('java'): self.skipTest('JDK unavailable')
         stubs = {
           'android/annotation/SuppressLint.java': 'package android.annotation;public @interface SuppressLint {String[] value();}',
-          'android/app/Activity.java': 'package android.app;public class Activity {public boolean isFinishing(){return false;}public boolean isDestroyed(){return false;}}',
+          'android/app/Activity.java': 'package android.app;public class Activity {public boolean focused=true;public boolean hasWindowFocus(){return focused;}public boolean isFinishing(){return false;}public boolean isDestroyed(){return false;}}',
           'android/media/session/PlaybackState.java':'package android.media.session;public class PlaybackState {public static int STATE_PAUSED=2;public static long ACTION_PLAY=4,ACTION_PLAY_PAUSE=512;}',
           'android/os/Looper.java': 'package android.os;public class Looper {static Looper main=new Looper();public static Looper getMainLooper(){return main;}public static Looper myLooper(){return main;}}',
           'android/os/Handler.java': '''package android.os;public class Handler {static class Item {Runnable r;long at;Item(Runnable r,long at){this.r=r;this.at=at;}}static java.util.List<Item> q=new java.util.ArrayList<>();public Handler(Looper l){}public void post(Runnable r){r.run();}public void postDelayed(Runnable r,long d){q.add(new Item(r,SystemClock.now+d));}public void removeCallbacks(Runnable r){q.removeIf(i->i.r==r);}public void removeCallbacksAndMessages(Object o){q.clear();}public static void advance(long ms){long end=SystemClock.now+ms;while(!q.isEmpty()){q.sort((a,b)->Long.compare(a.at,b.at));if(q.get(0).at>end)break;Item item=q.remove(0);SystemClock.now=item.at;item.r.run();}SystemClock.now=end;}}''',
@@ -57,7 +57,32 @@ check(ledger.record(StartupReadinessPolicy.Source.MUSIC).state==StartupReadiness
 Facade.live=true;recover.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));
 check(ledger.record(StartupReadinessPolicy.Source.MUSIC).state==StartupReadinessPolicy.State.READY&&MaskedSourcePreparation.begins==1);
 Facade.live=false;recover.destroy();
-var yield=constructor.newInstance(new android.content.Context());Facade.unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.NO_SESSION;yield.attachLoader(new StartupReadinessCoordinator.LoaderUi(){public void render(String s,boolean b){}public void mask(boolean b){}public void hide(){}public boolean canMask(){return true;}});yield.onHomeResumed(new android.app.Activity());yield.noteUserInteraction();yield.onTrigger(Trigger.HOME_RESUME);yield.onTrigger(Trigger.READINESS_CHANGED);Facade.unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.CONNECTION_FAILED;yield.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));check(MaskedSourcePreparation.begins==1);yield.destroy();
+// Browser refusal before measured geometry or window focus. No new session event follows.
+for(boolean layoutFirst:new boolean[]{true,false}){
+ int starts=MaskedSourcePreparation.begins;
+ var host=new android.app.Activity();host.focused=false;
+ var late=constructor.newInstance(new android.content.Context());
+ var loading=new StartupReadinessCoordinator.LoaderUi(){
+  boolean measured;public void render(String s,boolean b){}public void mask(boolean b){}
+  public void hide(){}public boolean canMask(){return measured;}
+ };
+ late.attachLoader(loading);late.onHomeResumed(host);
+ late.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));
+ int binds=Ts18LauncherApplication.prepares;
+ loading.measured=layoutFirst;host.focused=!layoutFirst;
+ late.onHomePresentationAvailable(host);
+ check(MaskedSourcePreparation.begins==starts);
+ loading.measured=true;host.focused=true;
+ late.onHomePresentationAvailable(new android.app.Activity());
+ check(MaskedSourcePreparation.begins==starts);
+ late.onHomePresentationAvailable(host);check(MaskedSourcePreparation.begins==starts+1);
+ MaskedSourcePreparation.last.complete(false);
+ late.onHomePresentationAvailable(host);
+ check(MaskedSourcePreparation.begins==starts+1&&Ts18LauncherApplication.prepares==binds);
+ late.destroy();
+}
+int beforeYield=MaskedSourcePreparation.begins;
+var yield=constructor.newInstance(new android.content.Context());Facade.unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.NO_SESSION;yield.attachLoader(new StartupReadinessCoordinator.LoaderUi(){public void render(String s,boolean b){}public void mask(boolean b){}public void hide(){}public boolean canMask(){return true;}});var yieldedHost=new android.app.Activity();yield.onHomeResumed(yieldedHost);yield.noteUserInteraction();yield.onTrigger(Trigger.HOME_RESUME);yield.onTrigger(Trigger.READINESS_CHANGED);Facade.unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.CONNECTION_FAILED;yield.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));yield.onHomePresentationAvailable(yieldedHost);check(MaskedSourcePreparation.begins==beforeYield);yield.destroy();
 System.out.println("PASS observed failure -> one Auxio alternate method / joins explicit Play / user yield / late actions / live readiness loss / Maps first at process creation / bounded missing-host grace / bounded retries / wake rearm / independent background sources / no legacy construction / late boot / task yield / wake / destruction");}}
 '''}
         with tempfile.TemporaryDirectory() as tmp:

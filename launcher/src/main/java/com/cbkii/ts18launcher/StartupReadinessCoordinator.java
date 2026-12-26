@@ -255,7 +255,10 @@ final class StartupReadinessCoordinator {
                 || loaderUi == null || !loaderUi.canMask()
                 || !UiPersonalizationPrefs.mediaStartupWarmup(context)) return;
         Activity home = homeHost.get();
-        if (home == null || home.isFinishing() || home.isDestroyed()) return;
+        // On API 29 the freeform map and HOME can BOTH be resumed. Do not spend the
+        // alternate attempt or put a mask over a map, permission sheet or other owner.
+        // The task broker still verifies exact foreground ownership before dispatch.
+        if (home == null || home.isFinishing() || home.isDestroyed() || !home.hasWindowFocus()) return;
         MediaSourceState state = Ts18LauncherApplication.mediaFacade(context).state(MediaSourceKey.MUSIC);
         String identity = state.packageName + ":" + state.engine;
         if (!identity.equals(automaticMusicIdentity)) {
@@ -266,10 +269,10 @@ final class StartupReadinessCoordinator {
                 || !"com.tw.media".equals(state.packageName)
                 || state.availability != MediaSourceState.Availability.CONNECTION_FAILED
                 || !AuxioPreparationContract.supported(context)) return;
-        automaticMusicAttempted = true;
-        cancelRecovery(MediaSourceKey.MUSIC);
         int generation = policy.beginAlternate(Source.MUSIC, SystemClock.elapsedRealtime());
         if (generation < 0) return;
+        automaticMusicAttempted = true;
+        cancelRecovery(MediaSourceKey.MUSIC);
         MaskedSourcePreparation transaction = new MaskedSourcePreparation(home, loaderUi, navigation,
                 () -> staging = null);
         staging = transaction;
@@ -323,7 +326,15 @@ final class StartupReadinessCoordinator {
         internalHomePause = staging != null;
         homeResumed = false;
     }
-    void onHomeFocusChanged() { }
+    // A refused browser connection can precede either first layout or window focus.
+    // Neither transition publishes another media state. Reconsider only the current
+    // host, without clearing input yield, re-binding, or resetting the attempt budget.
+    void onHomePresentationAvailable(Activity host) {
+        if (homeHost.get() != host || !homeResumed || destroyed) return;
+        main.post(() -> {
+            if (homeHost.get() == host) tryAutomaticMusicRecovery();
+        });
+    }
     void onScreenOff() {
         yielded = true; screenOff = true;
         if (initialAdmission != null) { main.removeCallbacks(initialAdmission); initialAdmission = null; }

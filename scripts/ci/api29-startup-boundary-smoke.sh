@@ -129,28 +129,51 @@ rm "$proof/fixture.jks" "$proof/cold-peer-unsigned.apk" "$proof/cold-peer.apk"
 # calls onUserInteraction() on HOME. Neither launch kind may record home.first_input in one
 # launcher process; a real key press must.
 launcher_pid() { adb shell pidof com.cbkii.ts18launcher | tr -d '\r'; }
-first_input() { adb shell logcat -d --pid="$1" -s 'TS18Startup:I' | tr -d '\r' | grep -c 'phase=home.first_input' || true; }
+first_input() {
+  adb shell logcat -d --pid="$1" -s 'TS18Startup:I' | tr -d '\r' |
+    awk '/phase=process.start / {started=1} /phase=home.first_input / {count++}
+         END {if (started) print count+0; else print "missing-process-trace"}'
+}
+assert_launcher_focus() {
+  local focus
+  for _ in $(seq 1 20); do
+    focus=$(adb shell dumpsys window displays | tr -d '\r' | awk '/mCurrentFocus=/ && !found++ {print}')
+    if [[ $focus == *'com.cbkii.ts18launcher/com.cbkii.ts18launcher.LauncherActivity}'* ]]; then
+      echo "$focus" >> "$proof/input-boundary.txt"
+      return 0
+    fi
+    sleep 0.1
+  done
+  echo "F01: launcher input focus unavailable: $focus" >&2
+  return 1
+}
 adb shell am force-stop app.organicmaps.incar
 adb shell am force-stop com.cbkii.ts18launcher
 adb shell am start -W -n com.cbkii.ts18launcher/.LauncherActivity > "$proof/input-boundary.txt"
 input_pid=$(launcher_pid)
 [[ $input_pid =~ ^[0-9]+$ ]]
+assert_launcher_focus
 {
   adb shell am start -W -f 0x10040000 -a android.settings.SETTINGS
   adb shell am start -W -n com.cbkii.ts18launcher/.LauncherActivity
   adb shell am start -W -a android.settings.SETTINGS
   adb shell am start -W -n com.cbkii.ts18launcher/.LauncherActivity
 } >> "$proof/input-boundary.txt"
+assert_launcher_focus
 [[ $(launcher_pid) == "$input_pid" ]] || { echo 'F01: launcher process changed; input proof is void.' >&2; exit 1; }
 if [[ $(first_input "$input_pid") != 0 ]]; then
   echo 'F01: an Activity launch was recorded as driver input.' >&2; exit 1
 fi
-adb shell input keyevent KEYCODE_DPAD_DOWN
+# A directional key can be consumed by ViewRootImpl when leaving touch mode.
+# F1 is a non-navigation key and reaches the focused Activity without activating a control.
+adb shell input keyevent KEYCODE_F1
 for _ in $(seq 1 25); do
   [[ $(first_input "$input_pid") == 1 ]] && break
   sleep 0.2
 done
 if [[ $(first_input "$input_pid") != 1 || $(launcher_pid) != "$input_pid" ]]; then
+  adb shell logcat -d --pid="$input_pid" -s 'TS18Startup:I' | tail -40 >&2
+  adb shell dumpsys window displays | grep 'mCurrentFocus=' >&2 || true
   echo 'F01: a real key press was not recorded as driver input.' >&2; exit 1
 fi
 adb shell logcat -d --pid="$input_pid" -s 'TS18Startup:I' 'TS18Media:I' >> "$proof/input-boundary.txt"

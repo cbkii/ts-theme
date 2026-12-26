@@ -236,7 +236,8 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) StartupTimeline.mark("home.focus");
-        StartupReadinessCoordinator.get(this).onHomeFocusChanged();
+        if (hasFocus && !redirectingToHome)
+            StartupReadinessCoordinator.get(this).onHomePresentationAvailable(this);
         if (hasFocus && navigationWindowController != null) navigationWindowController.onHomeFocusAvailable();
         if (!hasFocus && navigationWindowController != null
                 && (readinessLoader == null || !readinessLoader.ownsMask()))
@@ -748,7 +749,10 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         if (nativeNavigationPanel != null)
             place(nativeNavigationPanel, g.mapX(), g.mapY(), g.mapWidth(), g.mapHeight());
         if (appDrawerPanel != null) place(appDrawerPanel, g.mapX(), g.mapY(), g.mapWidth(), g.mapHeight());
-        if (readinessLoader != null) readinessLoader.geometry(leftInset, topInset, width - leftInset - rightInset, height - topInset - bottomInset);
+        if (readinessLoader != null) {
+            readinessLoader.geometry(leftInset, topInset, width - leftInset - rightInset, height - topInset - bottomInset);
+            StartupReadinessCoordinator.get(this).onHomePresentationAvailable(this);
+        }
     }
 
     private void place(View view, int x, int y, int width, int height) {
