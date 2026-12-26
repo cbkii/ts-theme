@@ -69,6 +69,11 @@ final class StartupReadinessCoordinator {
     private MaskedSourcePreparation staging;
     private java.lang.ref.WeakReference<Activity> homeHost = new java.lang.ref.WeakReference<>(null);
     private boolean automaticMusicAttempted;
+    private boolean mapGraceUsed, waitingForMap;
+    private final Runnable reconsiderMusic = () -> {
+        waitingForMap = false;
+        tryAutomaticMusicRecovery();
+    };
     private String automaticMusicIdentity = "";
     private String navigationBoundary = "not observed";
 
@@ -269,6 +274,16 @@ final class StartupReadinessCoordinator {
                 || !"com.tw.media".equals(state.packageName)
                 || state.availability != MediaSourceState.Availability.CONNECTION_FAILED
                 || !AuxioPreparationContract.supported(context)) return;
+        // A refused browser can beat the first Maps consent result by milliseconds.
+        // Only the automatic Activity fallback competes for the window. Give Maps
+        // one admission turn, without blocking either browser or an explicit tap.
+        if (navigation != null && !navigation.ready() && !mapGraceUsed) {
+            mapGraceUsed = true;
+            waitingForMap = true;
+            main.postDelayed(reconsiderMusic, 750L);
+            return;
+        }
+        if (waitingForMap || navigation != null && navigation.busy()) return;
         int generation = policy.beginAlternate(Source.MUSIC, SystemClock.elapsedRealtime());
         if (generation < 0) return;
         automaticMusicAttempted = true;
@@ -322,7 +337,13 @@ final class StartupReadinessCoordinator {
         if (initialAdmission != null) { main.removeCallbacks(initialAdmission); initialAdmission = null; }
         onTrigger(Trigger.HOME_RESUME);
     }
+    private void resetMapGrace() {
+        main.removeCallbacks(reconsiderMusic);
+        mapGraceUsed = false;
+        waitingForMap = false;
+    }
     void onHomePaused() {
+        resetMapGrace();
         internalHomePause = staging != null;
         homeResumed = false;
     }
@@ -336,6 +357,7 @@ final class StartupReadinessCoordinator {
         });
     }
     void onScreenOff() {
+        resetMapGrace();
         yielded = true; screenOff = true;
         if (initialAdmission != null) { main.removeCallbacks(initialAdmission); initialAdmission = null; }
         for (MediaSourceKey key : MediaSourceKey.values()) cancelRecovery(key);
@@ -361,6 +383,12 @@ final class StartupReadinessCoordinator {
     void reportNavigation(boolean success, String boundary) {
         navigationBoundary = boundary;
         if (success) StartupTimeline.mark("nav.window.verified", boundary);
+        // Navigation reports from inside its own transition. Re-check the live
+        // Activity, focus and current session after the controller returns.
+        if (mapGraceUsed && !automaticMusicAttempted && !destroyed) {
+            main.removeCallbacks(reconsiderMusic);
+            main.post(reconsiderMusic);
+        }
     }
     String summary() {
         return "Background startup epoch=" + epoch + " navigation=" + navigationBoundary

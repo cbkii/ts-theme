@@ -11,11 +11,9 @@ public class CompactStartupPollPolicyTest {
         assertEquals(-1L, CompactStartupPollPolicy.delayMs(true, false, true, 0));
     }
 
-    @Test public void consentOnlyAnswersBackOffInsteadOfPollingEvery500Ms() {
-        assertEquals(500L, CompactStartupPollPolicy.delayMs(true, true, false, 1));
-        assertEquals(1000L, CompactStartupPollPolicy.delayMs(true, true, false, 2));
-        assertEquals(1500L, CompactStartupPollPolicy.delayMs(true, true, false, 3));
-        assertEquals(1500L, CompactStartupPollPolicy.delayMs(true, true, false, 12));
+    @Test public void coldReceiptIsRefreshedHalfwayThroughValidity() {
+        for (int failures : new int[] {1, 2, 3, 12})
+            assertEquals(4000L, CompactStartupPollPolicy.delayMs(true, true, false, failures));
     }
 
     @Test public void absentPeerKeepsItsExistingThreeSecondCap() {

@@ -131,6 +131,20 @@ for(Boolean consent:new Boolean[]{true,false,null}) {
  var coldPool=(java.util.concurrent.ThreadPoolExecutor)field.get(cold);waitFor(()->coldPool.getActiveCount()==0);
  pumpUntil(()->got[0]);cold.close();
 }
+// A valid cold receipt must not cause another root probe a half-second later.
+// A real invalidation still takes effect immediately, even during the quiet period.
+CompactStartupConsent.next=true;
+var receipts=new java.util.ArrayList<CompactStartupClient.Snapshot>();
+var quiet=new CompactStartupClient(new Context(),receipts::add);
+quiet.watch();pumpUntil(()->!receipts.isEmpty());check(receipts.get(0).consentOnly);
+long at=SystemClock.now;
+Handler.until(at+2000);
+if(busy.getBoolean(quiet)||receipts.size()!=1)throw new AssertionError("redundant cold probe before Maps admission");
+CompactStartupConsent.next=false;
+Message changed=new Message();changed.what=1;changed.sendingUid=24000;
+Messenger.handler.handleMessage(changed);
+pumpUntil(()->receipts.stream().anyMatch(s->s.consentKnown&&!s.enabled));
+check(!receipts.get(1).consentKnown);quiet.close();
 // A genuinely stuck provider must not starve independently authenticated cold consent.
 CompactStartupConsent.next=true;ContentResolver.block=true;ContentResolver.release=new CountDownLatch(1);
 boolean[] accepted={false};CompactStartupClient blocked=new CompactStartupClient(new Context(),s->{

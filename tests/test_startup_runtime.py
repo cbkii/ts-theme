@@ -81,6 +81,42 @@ for(boolean layoutFirst:new boolean[]{true,false}){
  check(MaskedSourcePreparation.begins==starts+1&&Ts18LauncherApplication.prepares==binds);
  late.destroy();
 }
+// Boot 1 had a browser refusal just before the Maps consent callback.
+// Only automatic Activity staging must wait. Both service preparations remain independent.
+for(int scenario=0;scenario<5;scenario++){
+ int starts=MaskedSourcePreparation.begins, services=Ts18LauncherApplication.prepares;
+ var host=new android.app.Activity();
+ var priority=constructor.newInstance(new android.content.Context());
+ var nav=new StartupReadinessCoordinator.NavigationHook(){
+  boolean running,visible;
+  public boolean busy(){return running;}
+  public boolean ready(){return visible;}
+  public void reconcile(){}
+ };
+ priority.attachNavigationHook(nav);
+ priority.attachLoader(new StartupReadinessCoordinator.LoaderUi(){
+  public void render(String s,boolean b){}public void mask(boolean b){}
+  public void hide(){}public boolean canMask(){return true;}
+ });
+ priority.onHomeResumed(host);
+ check(Ts18LauncherApplication.prepares==services+2);
+ priority.onHomePresentationAvailable(host);
+ if(MaskedSourcePreparation.begins!=starts)throw new AssertionError("automatic mask preempted Maps consent");
+ android.os.Handler.advance(135);
+ nav.running=scenario==0;
+ if(scenario==1)priority.noteUserInteraction();
+ if(scenario==2)priority.onScreenOff();
+ if(scenario==3)priority.onHomePaused();
+ priority.onHomePresentationAvailable(host);
+ android.os.Handler.advance(615);
+ check(MaskedSourcePreparation.begins==starts+(scenario==4?1:0));
+ if(scenario==0){
+  nav.running=false;nav.visible=true;
+  priority.reportNavigation(true,"ready");
+  check(MaskedSourcePreparation.begins==starts+1);
+ }
+ priority.destroy();
+}
 int beforeYield=MaskedSourcePreparation.begins;
 var yield=constructor.newInstance(new android.content.Context());Facade.unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.NO_SESSION;yield.attachLoader(new StartupReadinessCoordinator.LoaderUi(){public void render(String s,boolean b){}public void mask(boolean b){}public void hide(){}public boolean canMask(){return true;}});var yieldedHost=new android.app.Activity();yield.onHomeResumed(yieldedHost);yield.noteUserInteraction();yield.onTrigger(Trigger.HOME_RESUME);yield.onTrigger(Trigger.READINESS_CHANGED);Facade.unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.CONNECTION_FAILED;yield.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));yield.onHomePresentationAvailable(yieldedHost);check(MaskedSourcePreparation.begins==beforeYield);yield.destroy();
 System.out.println("PASS observed failure -> one Auxio alternate method / joins explicit Play / user yield / late actions / live readiness loss / Maps first at process creation / bounded missing-host grace / bounded retries / wake rearm / independent background sources / no legacy construction / late boot / task yield / wake / destruction");}}
