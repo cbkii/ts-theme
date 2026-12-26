@@ -61,6 +61,10 @@ public final class DirectSourceEngine {
         void release(Object owner, String packageName);
     }
 
+    // Stock TW tuner control is limited to an already observed session. A browser
+    // declaration alone cannot establish that binding or PREPARE is silent.
+    private static final String STOCK_RADIO = "com.tw.radio";
+
     public static final long COLD_START_MS = 8000L;
     public static final long PLAY_ACK_MS = 5000L;
     public static final long PAUSE_ACK_MS = 2500L;
@@ -218,7 +222,7 @@ public final class DirectSourceEngine {
         access = accessGranted;
         if (packageName.isEmpty()) { settle(MediaSourceState.Availability.UNCONFIGURED, null); return; }
         // One package-manager read per membership change, never per state query or tap.
-        startCapable = starter != null && starter.canStart(packageName);
+        startCapable = canStartSource();
         List<SessionObservation> samePackage = new ArrayList<>();
         if (sessions != null) for (SessionObservation session : sessions) {
             if (session != null && session.token != null && packageName.equals(session.packageName)
@@ -483,7 +487,7 @@ public final class DirectSourceEngine {
         if (!attached || packageName.isEmpty()) return;
         prerequisiteEpoch++;
         explicitRetriesSinceRefusal = 0;
-        startCapable = starter != null && starter.canStart(packageName);
+        startCapable = canStartSource();
         publish();
     }
 
@@ -513,6 +517,10 @@ public final class DirectSourceEngine {
 
     /** True while a Play tap is waiting for the source to publish a session. */
     public boolean starting() { return pendingStart != null; }
+
+    private boolean canStartSource() {
+        return !STOCK_RADIO.equals(packageName) && starter != null && starter.canStart(packageName);
+    }
 
     private boolean startable() {
         return startCapable
@@ -600,7 +608,7 @@ public final class DirectSourceEngine {
                 || availability == MediaSourceState.Availability.SERVICE_UNAVAILABLE && !startCapable) return;
         decidedPrepareEpoch = epoch;
         // A live Radio token does not make PREPARE's tuner/focus side effects safe.
-        if ("com.navimods.radio".equals(packageName)
+        if (STOCK_RADIO.equals(packageName) || "com.navimods.radio".equals(packageName)
                 || starter != null && !starter.canPreparePassive(packageName)) return;
         if (live()) {
             if (loadedInSession || loaded(current) || MediaSourceState.transitioning(current.nativeState)) return;

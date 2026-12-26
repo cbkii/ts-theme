@@ -27,10 +27,32 @@ public class Harness {
 static class Clock implements DirectSourceEngine.Clock {long now=100;List<Runnable> timers=new ArrayList<>();public long nowMs(){return now;}public Object schedule(long d,Runnable r){timers.add(r);return r;}public void cancel(Object o){timers.remove(o);}void expire(){now+=20000;for(Runnable r:new ArrayList<>(timers)){timers.remove(r);r.run();}}}
 static class Transport implements DirectSourceEngine.Transport {List<DirectOperation> sent=new ArrayList<>();long deadline;boolean accept=true;public boolean dispatch(Object t,DirectOperation o){sent.add(o);return accept;}public boolean dispatchDeadline(Object t,long d){deadline=d;return dispatch(t,DirectOperation.PLAY);}}
 static class Starter implements DirectSourceEngine.Starter {int starts;boolean passive=true;public boolean canStart(String p){return true;}public boolean canPreparePassive(String p){return passive;}public void start(Object o,String p){starts++;}public void abandon(Object o,String p){}public void release(Object o,String p){}}
-static class Rig {Clock c=new Clock();Transport t=new Transport();Starter s=new Starter();List<MediaCommandResult> results=new ArrayList<>();String pkg;DirectSourceEngine e;Rig(String p){this(p,true);}Rig(String p,boolean withStarter){pkg=p;e=new DirectSourceEngine(MediaSourceKey.MUSIC,t,c,new DirectSourceEngine.Labels(){public String sourceLabel(){return "Music";}public String appLabel(String p){return p;}},withStarter?s:null);e.attach(p);e.onSessions(false,Collections.emptyList());}SessionObservation state(long actions,boolean deadline,int nativeState,String item){return new SessionObservation("token",pkg,nativeState,actions,item,"cached title","",deadline,true);}void offer(SessionObservation x){e.onSessions(false,Collections.singletonList(x));}void tap(){e.command(pkg,MediaUserAction.PLAY_PAUSE,results::add);}}
+static class Rig {Clock c=new Clock();Transport t=new Transport();Starter s=new Starter();List<MediaCommandResult> results=new ArrayList<>();String pkg;DirectSourceEngine e;Rig(String p){this(p,true);}Rig(String p,boolean withStarter){this(p,withStarter,MediaSourceKey.MUSIC);}Rig(String p,boolean withStarter,MediaSourceKey key){pkg=p;e=new DirectSourceEngine(key,t,c,new DirectSourceEngine.Labels(){public String sourceLabel(){return "Music";}public String appLabel(String p){return p;}},withStarter?s:null);e.attach(p);e.onSessions(false,Collections.emptyList());}SessionObservation state(long actions,boolean deadline,int nativeState,String item){return new SessionObservation("token",pkg,nativeState,actions,item,"cached title","",deadline,true);}void offer(SessionObservation x){e.onSessions(false,Collections.singletonList(x));}void tap(){e.command(pkg,MediaUserAction.PLAY_PAUSE,results::add);}}
 static void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
 public static void main(String[] args){
 ActivityHarness.checkFallbacks();
+// The stock tuner is session-only even if a new firmware or another resolver
+// advertises a service. No cold bind, passive PREPARE or reconnect is safe.
+Rig stock=new Rig("com.tw.radio",true,MediaSourceKey.RADIO);
+stock.e.onSessions(true, Collections.emptyList());
+stock.e.preparePassive(1);
+check(stock.s.starts==0 && !stock.e.preparing(), "stock tuner passively bound");
+stock.e.onPrerequisitesChanged();
+stock.e.reconnectPrepared();
+stock.tap();
+check(!stock.e.state().startable && stock.s.starts==0 && stock.t.sent.isEmpty()
+        && stock.results.size()==1, "cold stock Play started a service");
+for(boolean withStarter : new boolean[]{true,false}) {
+    Rig live=new Rig("com.tw.radio",withStarter,MediaSourceKey.RADIO);
+    live.e.onSessions(true, Collections.singletonList(live.state(16388,false,2,"")));
+    live.e.preparePassive(1);
+    check(live.t.sent.isEmpty() && !live.e.preparing(), "live stock tuner received passive PREPARE");
+    live.tap();
+    check(live.t.sent.equals(Collections.singletonList(DirectOperation.PLAY)), "stock session Play lost");
+    live.e.onSessionChanged(live.state(6,false,3,"station"));
+    check(live.results.size()==1 && live.results.get(0).playingObserved, "stock session ACK lost");
+}
+
 Rig cached=new Rig("com.tw.media");cached.offer(cached.state(6,true,2,"raw-cached"));cached.e.commandUntil(cached.pkg,MediaUserAction.PLAY,350,cached.results::add);check(cached.t.deadline==350,"cached paused item escaped bounded HOME Play");
 Rig unsupportedCached=new Rig("com.tw.media");unsupportedCached.offer(unsupportedCached.state(6,false,2,"raw-cached"));unsupportedCached.e.commandUntil(unsupportedCached.pkg,MediaUserAction.PLAY,350,unsupportedCached.results::add);check(unsupportedCached.t.sent.isEmpty(),"cached item bypassed missing HOME capability");
 Rig r=new Rig("com.tw.media");r.tap();check(r.s.starts==1,"no cold bind");r.offer(r.state(0,false,0,""));check(r.results.isEmpty()&&r.t.sent.isEmpty()&&r.e.state().starting,"initial capability snapshot consumed tap");r.tap();r.e.onSessionChanged(r.state(4,false,0,""));check(r.t.sent.isEmpty(),"Auxio deadline bypassed");r.e.onSessionChanged(r.state(4,true,0,""));check(r.t.sent.equals(Collections.singletonList(DirectOperation.PLAY))&&r.t.deadline>r.c.now,"no one bounded Play");r.e.onSessionChanged(r.state(4,true,3,"song"));check(r.results.size()==2,"joined tap lost");
