@@ -198,6 +198,29 @@ public static void main(String[] args)throws Exception{
  RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.first="BOOTSTRAP_PENDING";RawFreeformTaskBackend.bootstrapMode=true;
  p=new NativeNavigationPanel();c=start(p);c.onHomeStopped();android.view.View.drain();
  check(RawFreeformTaskBackend.statuses==2&&RawFreeformTaskBackend.presents==1&&RawFreeformTaskBackend.resumes==1&&RawFreeformTaskBackend.departures==0,"normal bootstrap observation/repair lost at HOME stop");
+ // Retry can arrive after am start, before HOME stops under Splash, and before
+ // the controller receives the worker result. Only a proven N2 launch may continue.
+ for(boolean delayedTask:new boolean[]{false,true}){
+   RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.delayed=true;
+   p=new NativeNavigationPanel();c=start(p);
+   c.cancelAutomaticColdStart("touch");p.retry.run();c.onHomeStopped();
+   RawFreeformTaskBackend.delayed=false;RawFreeformTaskBackend.statusAbsentOnce=delayedTask;
+   String launch="FAIL method=N2 launched=1 user=0 package=app.organicmaps.incar ";
+   RawFreeformTaskBackend.held.onResult(NavigationHelperResult.parse(launch+(delayedTask
+       ? "code=TASK_NOT_FOUND" : "code=BOOTSTRAP_PENDING display=0 task=42 windowingMode=1 component=app.organicmaps.incar/app.organicmaps.SplashActivity")));
+   android.view.View.drain();
+   check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==1&&RawFreeformTaskBackend.resumes==1
+         &&RawFreeformTaskBackend.departures==0,"Retry lost admitted N2 bootstrap while HOME stopped");
+   c.destroy();
+ }
+ for(String rejected:new String[]{"method=N2 launched=0 user=0","method=N2 launched=1 user=10","method=N1 launched=1 user=0"}){
+   RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.delayed=true;
+   p=new NativeNavigationPanel();c=start(p);c.cancelAutomaticColdStart("touch");p.retry.run();c.onHomeStopped();
+   RawFreeformTaskBackend.held.onResult(NavigationHelperResult.parse("FAIL code=TASK_NOT_FOUND package=app.organicmaps.incar "+rejected));
+   android.view.View.drain();
+   check(!c.startupNavigationBusy()&&RawFreeformTaskBackend.statuses==1&&RawFreeformTaskBackend.presents==1
+         &&RawFreeformTaskBackend.resumes==0,"unproven launch took over while HOME stopped");c.destroy();
+ }
  // Switching out of an active N2 transaction revokes its HOME-stop exception.
  RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.delayed=true;
  p=new NativeNavigationPanel();c=start(p);TestingProfiles.nav="N1";c.onHomeVisible();
@@ -215,6 +238,18 @@ public static void main(String[] args)throws Exception{
  RawFreeformTaskBackend.delayed=false;RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());
  check(manualRequests[0]==1 && RawFreeformTaskBackend.deadline==49000,"queued Retry replayed the action or extended its deadline");
  check(CompactStartupClient.latest.admissions==2,"Retry did not renew bounded peer observation");c.destroy();
+ // A side-rail tap behind a slow acquisition must also preserve its original deadline.
+ for(boolean expired:new boolean[]{false,true}){
+   RawFreeformTaskBackend.reset();RawFreeformTaskBackend.delayed=true;RawFreeformTaskBackend.fullscreenCode="SUCCESS";
+   p=new NativeNavigationPanel();c=start(p);manualRequests[0]=0;c.setExplicitNavigationListener(()->manualRequests[0]++);
+   android.os.SystemClock.now=4000;c.openFullscreen(null);android.os.SystemClock.now=expired?50000:27000;
+   RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());
+   check(manualRequests[0]==1&&RawFreeformTaskBackend.fullscreens==(expired?0:1)
+         &&(expired?p.error.contains("ACTION_TIMEOUT"):RawFreeformTaskBackend.deadline==49000),
+         "queued side-rail action was replayed or renewed");
+   CompactStartupClient.next=CompactStartupClient.Snapshot.unknown();CompactStartupClient.deliver();
+   check(RawFreeformTaskBackend.fullscreens==(expired?0:1),"late peer replayed a finished side-rail request");c.destroy();
+ }
  // Watchdog expiry is an ambiguous result. Find any task admitted by the old operation first.
  RawFreeformTaskBackend.reset();RawFreeformTaskBackend.delayed=true;p=new NativeNavigationPanel();c=start(p);
  android.os.SystemClock.now=21000;p.retry.run();RawFreeformTaskBackend.delayed=false;

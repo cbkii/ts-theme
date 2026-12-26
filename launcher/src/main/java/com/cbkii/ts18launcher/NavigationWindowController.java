@@ -545,8 +545,21 @@ final class NavigationWindowController {
         pendingSuspendReason = ""; String pkg = selectedPackage();
         if (pkg.isEmpty()) { clearExplicitAdmission(); panel.showUnavailable("Choose a Navigation app in Settings", null); return false; }
         if (activeOperationId != 0) { fullscreenRequested = true; pendingFullscreenLocation = location; panel.showStarting(label(pkg), "Finishing the current navigation transaction"); return true; }
+        return continueFullscreen();
+    }
+
+    private boolean continueFullscreen() {
+        if (desiredPresentation != Presentation.FULLSCREEN_MAPS || !fullscreenGoal) {
+            fullscreenGoal = false; pendingFullscreenLocation = null;
+            clearExplicitAdmission();
+            return false;
+        }
+        if (!explicitRequestActive()) {
+            latchFailure(selectedPackage(), configuredMode, "ACTION_TIMEOUT");
+            return false;
+        }
         recovery.reset(); clearFailureLatch();
-        return openFullscreenNow(pkg, location);
+        return openFullscreenNow(selectedPackage(), pendingFullscreenLocation);
     }
 
     void destroy() { clearExplicitAdmission(); compactStartup.close(); cancelActiveOperation(); cancelRecovery(); overlayGate.cancel(); finishPresentationCallback(false); authorityGeneration++; activeOperationId = 0; state = State.DESTROYED; destroyBackendInstance(); }
@@ -658,6 +671,12 @@ final class NavigationWindowController {
             if ("TASK_NOT_FOUND".equals(result.code)) {
                 // The helper has corroborated live-task absence, not just a parser miss.
                 activeTaskId = -1; observationOnly = false; repairedObservation = "";
+                if (normalBootstrapInFlight && !uiState.canPresentNavigation()) {
+                    // N2 may cover HOME before its first task is observable. The
+                    // continuation can observe that launch, never start a new one.
+                    scheduleRecovery(pkg, "TASK_NOT_FOUND");
+                    drainPendingWork(); return;
+                }
                 if (fullscreenGoal) openFullscreenNow(pkg, pendingFullscreenLocation);
                 else reconcile(false);
                 return;
@@ -1115,7 +1134,7 @@ final class NavigationWindowController {
         operationTimeout = () -> {
             if (activeOperationId != operation || state == State.DESTROYED) return;
             cancelActiveOperation();
-            if (!retryRequested) latchFailure(selectedPackage(), configuredMode, "ACTION_TIMEOUT");
+            if (!retryRequested && !fullscreenRequested) latchFailure(selectedPackage(), configuredMode, "ACTION_TIMEOUT");
             drainPendingWork();
         };
         activity.getWindow().getDecorView().postDelayed(operationTimeout, deadline - now);
@@ -1132,7 +1151,14 @@ final class NavigationWindowController {
         operationTimeout = null;
         if (operationPresentationEpoch != presentationEpoch) {
             retainObservedTask(result, pkg);
-            normalBootstrapInFlight = false;
+            // A queued panel Retry supersedes the old presentation, not an already
+            // admitted N2 start. Splash can stop HOME before this callback arrives.
+            // Transfer only that confirmed launch to read-only task discovery.
+            normalBootstrapInFlight = normalBootstrapInFlight && retryRequested
+                    && desiredPresentation == Presentation.COMPACT_HOME && !automaticColdYielded
+                    && explicitRequestActive() && NavigationProvider.ORGANIC_MAPS_INCAR.equals(pkg)
+                    && result.launched == 1 && "N2".equals(result.method)
+                    && result.userId == AndroidUserId.current() && pkg.equals(result.packageName);
             state = State.SUSPENDED; needsValidation = true; needsPresentation = true;
             pendingReconcile = desiredPresentation == Presentation.COMPACT_HOME;
             drainPendingWork();
@@ -1173,7 +1199,7 @@ final class NavigationWindowController {
         if (state == State.DESTROYED || activeOperationId != 0) return;
         if (pendingHomeReturn > 0) { int task = pendingHomeReturn; pendingHomeReturn = 0; returnHomeFromMaps(task); return; }
         if (retryRequested) { retryRequested = false; continueRetry(true); return; }
-        if (fullscreenRequested) { Location location = pendingFullscreenLocation; fullscreenRequested = false; pendingFullscreenLocation = null; openFullscreen(location); return; }
+        if (fullscreenRequested) { fullscreenRequested = false; continueFullscreen(); return; }
         if (pendingDeparture) { restoreBackgroundFullscreen(); return; }
         if (!pendingSuspendReason.isEmpty()) { String reason = pendingSuspendReason; pendingSuspendReason = ""; suspendForLauncherSurface(reason); return; }
         if (pendingReconcile) { pendingReconcile = false; reconcile(false); }
@@ -1206,7 +1232,21 @@ final class NavigationWindowController {
     private static void logCapabilityEvidence(NavigationHelperResult result) { if (!result.success) Log.w(TAG, "helper failure: " + result.raw); if (result.helpExit < 0 && result.launchExit < 0) return; Log.i(TAG, "native launch evidence code=" + result.code + " helpExit=" + result.helpExit + " helpWindowingMode=" + result.helpWindowingMode + " helpDisplay=" + result.helpDisplay + " launchExit=" + result.launchExit); }
     private void showWindowedStatus(String pkg, int taskId, NavigationWindowBounds target) { // Physical visibility and touch are not inferred from Android task identity/bounds alone; exact-device qualification remains required.
         panel.showConfigured("", () -> openFullscreen(null)); }
-    private void latchFailure(String pkg, String mode, String detail) { clearExplicitAdmission(); normalBootstrapInFlight = false; failureGeneration = authorityGeneration; failurePackage = pkg == null ? "" : pkg; failureMode = mode == null ? "" : mode; failureDetail = detail == null || detail.isEmpty() ? "UNKNOWN" : detail; state = State.FAILED; finishPresentationCallback(!hasManagedNativeTask()); showLatchedFailure(); if (startupListener != null) startupListener.accept(false, failureDetail); Log.w(TAG, "native navigation failed package=" + failurePackage + " detail=" + failureDetail + " generation=" + failureGeneration); }
+    private void latchFailure(String pkg, String mode, String detail) {
+        clearExplicitAdmission();
+        normalBootstrapInFlight = false;
+        fullscreenGoal = false; pendingFullscreenLocation = null;
+        failureGeneration = authorityGeneration;
+        failurePackage = pkg == null ? "" : pkg;
+        failureMode = mode == null ? "" : mode;
+        failureDetail = detail == null || detail.isEmpty() ? "UNKNOWN" : detail;
+        state = State.FAILED;
+        finishPresentationCallback(!hasManagedNativeTask());
+        showLatchedFailure();
+        if (startupListener != null) startupListener.accept(false, failureDetail);
+        Log.w(TAG, "native navigation failed package=" + failurePackage + " detail=" + failureDetail
+                + " generation=" + failureGeneration);
+    }
     private boolean isFailureLatched() { return failureGeneration == authorityGeneration && failurePackage.equals(configuredPackage) && failureMode.equals(configuredMode); }
     private void showLatchedFailure() { if (uiState.canPresentNavigation()) panel.showFailure("Navigation unavailable · " + failureDetail + " · observation " + recovery.observations(), this::retry, () -> openNormally(null)); }
     private void clearFailureLatch() { failureGeneration = -1; failurePackage = ""; failureMode = ""; failureDetail = ""; }
@@ -1228,6 +1268,11 @@ final class NavigationWindowController {
     }
 
     private void continueRetry(boolean queued) {
+        if (queued && (desiredPresentation != Presentation.COMPACT_HOME || automaticColdYielded
+                || (!uiState.canPresentNavigation() && !normalBootstrapInFlight))) {
+            clearExplicitAdmission();
+            return;
+        }
         if (!explicitRequestActive()) {
             latchFailure(selectedPackage(), configuredMode, "ACTION_TIMEOUT");
             return;
@@ -1237,7 +1282,7 @@ final class NavigationWindowController {
         state = State.IDLE;
         // A timed-out or superseded attempt may have reached Android. Discover its
         // task before asking the launch gate to admit the queued manual request.
-        observationOnly = queued && activeTaskId <= 0;
+        observationOnly = queued && (activeTaskId <= 0 || normalBootstrapInFlight);
         reconcile(true);
     }
     private void ensureNativeBackend() { if (backend != null && HomeNavigationSurfacePolicy.NATIVE_WINDOW.equals(backendMode)) return; destroyBackendInstance(); backendMode = HomeNavigationSurfacePolicy.NATIVE_WINDOW; backend = new RawFreeformTaskBackend(activity); updateColdPolicy(); }
