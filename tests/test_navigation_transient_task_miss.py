@@ -15,18 +15,17 @@ class NavigationTransientTaskMissTest(unittest.TestCase):
     def test_same_parser_miss_requires_independent_absence_corroboration(self):
         policy = between(BACKEND,
                          "private NavigationHelperResult retryKnownTaskMiss",
-                         "private AbsenceEvidence corroborateKnownTask")
+                         "private NavigationHelperResult corroborateKnownTask")
         corroborate = between(BACKEND,
-                              "private AbsenceEvidence corroborateKnownTask",
+                              "private NavigationHelperResult corroborateKnownTask",
                               "private static boolean safePackage")
         self.assertIn('"TASK_NOT_FOUND".equals(first.code)', policy)
         self.assertIn("Thread.sleep(Math.min(KNOWN_TASK_RECHECK_DELAY_MS, remaining()))", policy)
-        self.assertIn("AbsenceEvidence evidence = corroborateKnownTask", policy)
-        self.assertIn("if (evidence == AbsenceEvidence.ABSENT) return second;", policy)
+        self.assertIn("NavigationHelperResult live = corroborateKnownTask", policy)
+        self.assertIn('if (!live.success && "TASK_NOT_FOUND".equals(live.code)) return second;', policy)
         self.assertIn("NavigationHelperResult.withCode(", policy)
         self.assertIn('cached, "TASK_OBSERVATION_UNCERTAIN"', policy)
-        self.assertIn('helper.run("status-shell", packageName, "0")', corroborate)
-        self.assertIn('"TASK_NOT_FOUND".equals(live.code)', corroborate)
+        self.assertIn('return helper.run("status-shell", packageName, "0")', corroborate)
         self.assertNotIn('pidof', corroborate)
 
     def test_uncertainty_keeps_identity_but_is_not_success(self):
@@ -45,7 +44,7 @@ class NavigationTransientTaskMissTest(unittest.TestCase):
     def test_uncertain_resume_uses_existing_non_mutating_controller_path(self):
         policy = between(BACKEND,
                          "private NavigationHelperResult retryKnownTaskMiss",
-                         "private AbsenceEvidence corroborateKnownTask")
+                         "private NavigationHelperResult corroborateKnownTask")
         self.assertIn('"resume".equals(phase)', policy)
         self.assertIn('NavigationHelperResult.failure("FOREGROUND_CHANGED"', policy)
         controller_resume = between(CONTROLLER, "private void startResume", "private void startPresent")

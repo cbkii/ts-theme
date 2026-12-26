@@ -57,6 +57,8 @@ final class NavigationWindowController {
     private String failureMode = "";
     private String failureDetail = "";
     private boolean waitingForHomeFocus;
+    private boolean consentRefreshUsed;
+    private long refusedConsentExpiry = -1L;
     private String configuredPackage = "";
     private String configuredMode = "";
     private String activePackage = "";
@@ -327,6 +329,12 @@ final class NavigationWindowController {
                 if (activeTaskId <= 0 && activeOperationId == 0) recovery.reset();
             }
             if (discoveryChanged) startupDiscoveryPerformed = false;
+            // A fresh authenticated ON sample can have the same value as an expired one.
+            if (refusedConsentExpiry >= 0L && snapshot.automaticExpiry() > refusedConsentExpiry
+                    && snapshot.allowsAutomatic(SystemClock.elapsedRealtime())) {
+                refusedConsentExpiry = -1L;
+                clearFailureLatch();
+            }
             if (changed) clearFailureLatch();
             updateColdPolicy();
             if (pendingPeerResult != null && pendingPeerEpoch == presentationEpoch
@@ -378,7 +386,18 @@ final class NavigationWindowController {
         if (newHome || overlayReturn) {
             if (desiredPresentation != Presentation.COMPACT_HOME) desire(Presentation.COMPACT_HOME);
             fullscreenGoal = false; fullscreenRequested = false; pendingFullscreenLocation = null;
-            if (newHome) { clearAutomaticColdYield(explicitHome ? "explicit-home" : "home-return"); startupDiscoveryPerformed = false; }
+            if (newHome) {
+                clearAutomaticColdYield(explicitHome ? "explicit-home" : "home-return");
+                startupDiscoveryPerformed = false;
+                consentRefreshUsed = false; refusedConsentExpiry = -1L;
+                // singleTask HOME delivery need not stop/start this Activity. Only reset
+                // a completed failure. Outstanding work keeps its existing deadline.
+                if (explicitHome && state == State.FAILED && activeOperationId == 0) {
+                    cancelRecovery();
+                    recovery.reset(); clearFailureLatch(); repairedObservation = "";
+                    needsValidation = true; needsPresentation = true;
+                }
+            }
             if (waitingForHomeFocus) { waitingForHomeFocus = false; clearFailureLatch(); }
             pendingHomeReturn = 0;
         }
@@ -663,6 +682,9 @@ final class NavigationWindowController {
                 NavigationWindowBounds target = bounds;
                 backend.verify(pkg, target, result.taskId, verified -> {
                     if (!finishOperation(verifyOperation, verified, pkg)) return;
+                    if (deferNonMapActivity(verified, pkg, result.taskId)) {
+                        drainPendingWork(); return;
+                    }
                     if (acceptWindowedResult(verified, pkg, target, result.taskId) && verified.windowVisible == 0) {
                         // Geometry is intact but the platform reports the stack not visible:
                         // present it again rather than re-declaring a hidden map healthy.
@@ -697,6 +719,7 @@ final class NavigationWindowController {
         backend.verify(pkg, target, taskId, result -> {
             if (!finishOperation(operation, result, pkg)) return; retainObservedTask(result, pkg);
             if (deferUncertainTaskObservation(result, pkg, "verify")) { drainPendingWork(); return; }
+            if (deferNonMapActivity(result, pkg, taskId)) { drainPendingWork(); return; }
             if (acceptWindowedResult(result, pkg, target, taskId)) {
                 // A verified-geometry stack that the platform reports not visible is not presented.
                 if (result.windowVisible == 0) {
@@ -759,7 +782,14 @@ final class NavigationWindowController {
         consumeExplicitDispatch(operation);
         backend.present(pkg, component, target, taskHint, operation, result -> {
             if (!finishOperation(operation, result, pkg)) return;
-            if ("USER_ACTIVITY".equals(result.code) && taskHint > 0) { holdForUserActivity(pkg, taskHint); drainPendingWork(); return; }
+            if ("USER_ACTIVITY".equals(result.code)) {
+                // A task can first appear between discovery and admission. The shell
+                // reports its observed identity even when it refuses to change it.
+                if (taskHint > 0) holdForUserActivity(pkg, taskHint);
+                else if (!deferNonMapActivity(result, pkg, 0))
+                    scheduleRecovery(pkg, "TASK_OBSERVATION_UNCERTAIN");
+                drainPendingWork(); return;
+            }
             if ("N2".equals(result.method) && (result.launched == 1 || "BOOTSTRAP_PENDING".equals(result.code)))
                 normalBootstrapInFlight = true;
             logCapabilityEvidence(result); retainObservedTask(result, pkg);
@@ -779,12 +809,26 @@ final class NavigationWindowController {
         });
     }
 
+    private boolean deferNonMapActivity(NavigationHelperResult result, String pkg, int expectedTask) {
+        if (!NavigationProvider.ORGANIC_MAPS_INCAR.equals(pkg)
+                || (!result.success && !"USER_ACTIVITY".equals(result.code))
+                || result.displayId != 0 || result.userId != AndroidUserId.current()
+                || result.taskId <= 0 || (expectedTask > 0 && result.taskId != expectedTask)
+                || !pkg.equals(result.packageName) || !componentMatches(result.component, pkg)) return false;
+        String stage = NavigationTaskStage.of(result.component);
+        if (NavigationTaskStage.MAP.equals(stage)) return false;
+        if (NavigationTaskStage.USER_ACTIVITY.equals(stage)) holdForUserActivity(pkg, result.taskId);
+        else scheduleRecovery(pkg, "BOOTSTRAP_PENDING");
+        return true;
+    }
+
     /**
      * The managed task is healthy but the driver has opened one of the navigation app's own
      * screens (settings, downloader, bookmarks, ...). Observe only: no repair, no recovery budget,
      * no failure latch. The next peer/HOME event re-verifies; returning to the map re-presents it.
      */
     private void holdForUserActivity(String pkg, int taskId) {
+        clearExplicitAdmission();
         cancelRecovery(); recovery.reset(); clearFailureLatch();
         observationOnly = false; repairedObservation = ""; normalBootstrapInFlight = false; lastHelperCode = "";
         if (taskId > 0) { activePackage = pkg; activeTaskId = taskId; }
@@ -846,6 +890,12 @@ final class NavigationWindowController {
 
     private void completeCompactPresentation(NavigationHelperResult result, String pkg,
             NavigationWindowBounds target) {
+        // A peer frame can outlive its visible window. Unknown WM evidence still
+        // permits peer verification, but an explicit negative must be rechecked.
+        if (result.windowVisible == 0 || result.windowDrawn == 0) {
+            scheduleRecovery(pkg, "PRESENTATION_UNCONFIRMED");
+            return;
+        }
         if (NavigationProvider.ORGANIC_MAPS_INCAR.equals(pkg)) awaitPeerSurface(result, pkg, target);
         else if (result.presentationConfirmed()) markWindowed(result, pkg, target);
         else scheduleRecovery(pkg, "PRESENTATION_UNCONFIRMED");
@@ -978,8 +1028,21 @@ final class NavigationWindowController {
         if ("BOOTSTRAP_PENDING".equals(code) && activeTaskId <= 0) code = "TASK_OBSERVATION_UNCERTAIN";
         lastHelperCode = code; observationOnly = true;
         needsValidation = true; needsPresentation = true;
+        if ("AUTOSTART_DISABLED_OR_UNAVAILABLE".equals(code) && activeTaskId <= 0
+                && NavigationProvider.ORGANIC_MAPS_INCAR.equals(pkg) && pendingExplicitRequest == 0
+                && !automaticColdYielded && !consentRefreshUsed && !recovery.expired(SystemClock.elapsedRealtime())) {
+            // Only this pre-dispatch refusal can request one new receipt. A refreshed
+            // preference still goes through all focus, safety and launch-claim gates.
+            consentRefreshUsed = true;
+            refusedConsentExpiry = Math.max(0L, compactSnapshot.automaticExpiry());
+            observationOnly = false;
+            latchFailure(pkg, configuredMode, code);
+            compactStartup.refresh();
+            return true;
+        }
         if ("STARTUP_FOCUS_CHANGED".equals(code)) {
             // Refused before dispatch: do not poll-launch into another app or SystemUI.
+            normalBootstrapInFlight = false;
             waitingForHomeFocus = true; observationOnly = false; state = State.SUSPENDED;
             panel.showFailure("Waiting for HOME focus", this::retry, () -> openFullscreen(null));
             if (startupListener != null) startupListener.accept(false, code);
@@ -1051,7 +1114,8 @@ final class NavigationWindowController {
         if (backend != null) { backend.setPresentationEpoch(presentationEpoch); backend.setDeadline(deadline); }
         operationTimeout = () -> {
             if (activeOperationId != operation || state == State.DESTROYED) return;
-            cancelActiveOperation(); latchFailure(selectedPackage(), configuredMode, "ACTION_TIMEOUT");
+            cancelActiveOperation();
+            if (!retryRequested) latchFailure(selectedPackage(), configuredMode, "ACTION_TIMEOUT");
             drainPendingWork();
         };
         activity.getWindow().getDecorView().postDelayed(operationTimeout, deadline - now);
@@ -1108,7 +1172,7 @@ final class NavigationWindowController {
     private void drainPendingWork() {
         if (state == State.DESTROYED || activeOperationId != 0) return;
         if (pendingHomeReturn > 0) { int task = pendingHomeReturn; pendingHomeReturn = 0; returnHomeFromMaps(task); return; }
-        if (retryRequested) { retryRequested = false; retry(); return; }
+        if (retryRequested) { retryRequested = false; continueRetry(true); return; }
         if (fullscreenRequested) { Location location = pendingFullscreenLocation; fullscreenRequested = false; pendingFullscreenLocation = null; openFullscreen(location); return; }
         if (pendingDeparture) { restoreBackgroundFullscreen(); return; }
         if (!pendingSuspendReason.isEmpty()) { String reason = pendingSuspendReason; pendingSuspendReason = ""; suspendForLauncherSurface(reason); return; }
@@ -1147,19 +1211,34 @@ final class NavigationWindowController {
     private void showLatchedFailure() { if (uiState.canPresentNavigation()) panel.showFailure("Navigation unavailable · " + failureDetail + " · observation " + recovery.observations(), this::retry, () -> openNormally(null)); }
     private void clearFailureLatch() { failureGeneration = -1; failurePackage = ""; failureMode = ""; failureDetail = ""; }
     private void retry() {
+        if (state == State.DESTROYED) return;
         explicitNavigation.run();
         desire(Presentation.COMPACT_HOME);
         fullscreenGoal = false; fullscreenRequested = false; pendingFullscreenLocation = null;
+        pendingDeparture = false; pendingHomeReturn = 0; refusedConsentExpiry = -1L;
         clearAutomaticColdYield("retry"); waitingForHomeFocus = false;
         beginExplicitRequest();
-        if (state == State.DESTROYED) return;
+        compactStartup.watch(true);
         MediaEventTrace.record("navigation", "retry-request", "transaction=" + activeOperationId);
         if (activeOperationId != 0) {
             retryRequested = true;
             panel.showStarting(label(selectedPackage()), "Retry queued · finishing current operation"); return;
         }
+        continueRetry(false);
+    }
+
+    private void continueRetry(boolean queued) {
+        if (!explicitRequestActive()) {
+            latchFailure(selectedPackage(), configuredMode, "ACTION_TIMEOUT");
+            return;
+        }
         pendingReconcile = false;
-        cancelRecovery(); beginReacquisitionGeneration(); state = State.IDLE; reconcile(true);
+        beginReacquisitionGeneration();
+        state = State.IDLE;
+        // A timed-out or superseded attempt may have reached Android. Discover its
+        // task before asking the launch gate to admit the queued manual request.
+        observationOnly = queued && activeTaskId <= 0;
+        reconcile(true);
     }
     private void ensureNativeBackend() { if (backend != null && HomeNavigationSurfacePolicy.NATIVE_WINDOW.equals(backendMode)) return; destroyBackendInstance(); backendMode = HomeNavigationSurfacePolicy.NATIVE_WINDOW; backend = new RawFreeformTaskBackend(activity); updateColdPolicy(); }
     private void destroyBackendInstance() { if (backend != null) backend.destroy(); backend = null; }

@@ -16,66 +16,64 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / 'launcher/src/main/java/com/cbkii/ts18launcher'
 
 
-@unittest.skipUnless(has_java_compiler(), 'Java compiler module required')
-class ControllerRecoveryTests(unittest.TestCase):
-    def test_recovery_without_more_lifecycle_callbacks(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            android = {
-                'android/app/Activity.java': '''package android.app;
-public class Activity { public android.view.Window getWindow(){return new android.view.Window();}
+def write_controller_fixture(root):
+    android = {
+        'android/content/Context.java': 'package android.content; public class Context {public Context getApplicationContext(){return this;}}',
+        'android/app/Activity.java': '''package android.app;
+public class Activity extends android.content.Context { public android.view.Window getWindow(){return new android.view.Window();}
 public String getPackageName(){return "com.cbkii.ts18launcher";} public int getTaskId(){return 7;}
 public static boolean focused=true; public boolean hasWindowFocus(){return focused;} public android.content.pm.PackageManager getPackageManager(){return new android.content.pm.PackageManager();} }''',
-                'android/view/Window.java': 'package android.view; public class Window {public View getDecorView(){return View.INSTANCE;}}',
-                'android/view/View.java': '''package android.view; public class View {
+        'android/view/Window.java': 'package android.view; public class Window {public View getDecorView(){return View.INSTANCE;}}',
+        'android/view/View.java': '''package android.view; public class View {
 public static final View INSTANCE=new View();
 public record Job(Runnable action,long due){} public static final java.util.ArrayDeque<Job> jobs=new java.util.ArrayDeque<>();
 public boolean postDelayed(Runnable r,long d){jobs.add(new Job(r,android.os.SystemClock.now+d));return true;}
 public boolean removeCallbacks(Runnable r){return jobs.removeIf(j->j.action()==r);}
-public static void drain(){int n=0;while(!jobs.isEmpty()){if(++n>30)throw new AssertionError("unbounded retry");
-Job j=jobs.stream().min(java.util.Comparator.comparingLong(Job::due)).orElseThrow();jobs.remove(j);android.os.SystemClock.now=Math.max(android.os.SystemClock.now,j.due());j.action().run();}}
+public static void drain(){int n=0;while(!jobs.isEmpty()){if(++n>30)throw new AssertionError("unbounded retry");next();}}
+public static void next(){Job j=jobs.stream().min(java.util.Comparator.comparingLong(Job::due)).orElseThrow();
+jobs.remove(j);android.os.SystemClock.now=Math.max(android.os.SystemClock.now,j.due());j.action().run();}
 }''',
-                'android/content/ComponentName.java': '''package android.content; public class ComponentName { final String p,c;
+        'android/content/ComponentName.java': '''package android.content; public class ComponentName { final String p,c;
 public ComponentName(String p,String c){this.p=p;this.c=c;} public String getPackageName(){return p;}
 public String flattenToString(){return p+"/"+c;} }''',
-                'android/content/Intent.java': '''package android.content; public class Intent {
+        'android/content/Intent.java': '''package android.content; public class Intent {
 public ComponentName getComponent(){return new ComponentName("app.organicmaps.incar","app.organicmaps.SplashActivity");}
 public android.content.pm.ActivityInfo resolveActivityInfo(android.content.pm.PackageManager p,int f){return new android.content.pm.ActivityInfo();}}''',
-                'android/content/pm/ActivityInfo.java': '''package android.content.pm; public class ActivityInfo {
+        'android/content/pm/ActivityInfo.java': '''package android.content.pm; public class ActivityInfo {
 public boolean exported=true;public String packageName="app.organicmaps.incar",name="app.organicmaps.SplashActivity";}''',
-                'android/content/pm/PackageManager.java': '''package android.content.pm; public class PackageManager {
+        'android/content/pm/PackageManager.java': '''package android.content.pm; public class PackageManager {
 public static final int MATCH_DEFAULT_ONLY=1;public static class NameNotFoundException extends Exception{}
 public android.content.Intent getLaunchIntentForPackage(String p){return new android.content.Intent();}
 public ActivityInfo getActivityInfo(android.content.ComponentName c,int f)throws NameNotFoundException{return new ActivityInfo();}}''',
-                'android/location/Location.java': 'package android.location; public class Location {}',
-                'android/os/SystemClock.java': 'package android.os; public class SystemClock {public static long now=1000;public static long elapsedRealtime(){return now;}}',
-                'android/util/Log.java': 'package android.util; public class Log {public static int i(String t,String s){return 0;}public static int w(String t,String s){return 0;}}',
-            }
-            for path, content in android.items():
-                file = root / path; file.parent.mkdir(parents=True, exist_ok=True); file.write_text(content)
-            package = root / 'com/cbkii/ts18launcher'; package.mkdir(parents=True)
-            for name in ('NavigationWindowController', 'NavigationRecoveryPolicy', 'NavigationHelperResult',
-                         'NavigationSurfaceBackend', 'NavigationWindowUiState', 'NavigationOverlayGate',
-                         'NavigationTaskStage'):
-                shutil.copyfile(SRC / (name + '.java'), package / (name + '.java'))
-            (package / 'Doubles.java').write_text(r'''package com.cbkii.ts18launcher;
+        'android/location/Location.java': 'package android.location; public class Location {}',
+        'android/os/SystemClock.java': 'package android.os; public class SystemClock {public static long now=1000;public static long elapsedRealtime(){return now;}}',
+        'android/util/Log.java': 'package android.util; public class Log {public static int i(String t,String s){return 0;}public static int w(String t,String s){return 0;}}',
+    }
+    for path, content in android.items():
+        file = root / path; file.parent.mkdir(parents=True, exist_ok=True); file.write_text(content)
+    package = root / 'com/cbkii/ts18launcher'; package.mkdir(parents=True)
+    for name in ('NavigationWindowController', 'NavigationRecoveryPolicy', 'NavigationHelperResult',
+                 'NavigationSurfaceBackend', 'NavigationWindowUiState', 'NavigationOverlayGate',
+                 'NavigationTaskStage'):
+        shutil.copyfile(SRC / (name + '.java'), package / (name + '.java'))
+    (package / 'Doubles.java').write_text(r'''package com.cbkii.ts18launcher;
 class NavigationWindowBounds {public int left=0,top=100,right=1100,bottom=700;public String toString(){return "0,100,1100,700";}
 public boolean equals(Object o){return o instanceof NavigationWindowBounds;} public int hashCode(){return 1;}}
 class NativeNavigationPanel {int configured;String error="",starting="";Runnable retry,fullscreen;
 interface BoundsListener{void onBoundsChanged(NavigationWindowBounds b);} void setBoundsListener(BoundsListener l){}
 NavigationWindowBounds currentBounds(){return new NavigationWindowBounds();} void setAction(String l,Runnable r){fullscreen=r;}
-void setRecoveryActions(Runnable r,Runnable f){} void showStartupUnavailable(Runnable action){error="STARTUP_UNAVAILABLE";retry=action;}void showStarting(String l,String b){starting=b;} void showConfigured(String d,Runnable r){configured++;fullscreen=r;}
+void setRecoveryActions(Runnable r,Runnable f){retry=r;} void showStartupUnavailable(Runnable action){error="STARTUP_UNAVAILABLE";retry=action;}void showStarting(String l,String b){starting=b;} void showConfigured(String d,Runnable r){configured++;fullscreen=r;}
 void showFailure(String d,Runnable r,Runnable f){error=d;retry=r;fullscreen=f;} void showUnavailable(String d,Runnable r){}
 void showFullscreenOnly(String d,Runnable r){starting="FSONLY:"+d;} }
 class CompactStartupClient {static void suppressForBoot(android.app.Activity a){} static boolean automaticAllowed(android.app.Activity a){return true;}
-static CompactStartupClient latest;static Snapshot next=Snapshot.known();
+static CompactStartupClient latest;static Snapshot next=Snapshot.known();int admissions;
 static final class Snapshot {final boolean compatible,enabled,rendererReady,consentKnown,providerAvailable;boolean acquisitionEnded;final int task;final int pid=1,activityInstance=1;static boolean fresh=true;
 Snapshot(boolean c,boolean e,boolean r,int t){compatible=c;consentKnown=c;providerAvailable=c;enabled=e;rendererReady=r;task=t;acquisitionEnded=false;}
-long automaticExpiry(){return consentKnown&&enabled?Long.MAX_VALUE:-1L;}boolean allowsAutomatic(long now){return consentKnown&&enabled&&!acquisitionEnded;}boolean surfaceMatches(int w,int h){return rendererReady;} boolean freshFor(Snapshot prior,long at,boolean resized){return at<0||fresh;} static Snapshot unknown(){return new Snapshot(false,false,false,-1);}static Snapshot known(){return new Snapshot(true,true,true,42);}}
+final long expiry=android.os.SystemClock.now+8000;long automaticExpiry(){return consentKnown&&enabled&&!acquisitionEnded?expiry:-1L;}boolean allowsAutomatic(long now){return now>=expiry-8000&&now<automaticExpiry();}boolean surfaceMatches(int w,int h){return rendererReady;} boolean freshFor(Snapshot prior,long at,boolean resized){return at<0||fresh;} static Snapshot unknown(){return new Snapshot(false,false,false,-1);}static Snapshot known(){return new Snapshot(true,true,true,42);}}
 private final java.util.function.Consumer<Snapshot> callback;
 CompactStartupClient(android.app.Activity a,java.util.function.Consumer<Snapshot> c){callback=c;latest=this;}
 java.util.function.IntConsumer homeReturn;static void back(int task){latest.homeReturn.accept(task);}
-static void deliver(){if(next!=null)latest.callback.accept(next);}void setHomeReturnCallback(java.util.function.IntConsumer cb){homeReturn=cb;} void watch(){}void watch(boolean newAdmission){}void refresh(){}void suspendPolling(){}void close(){}
+static void deliver(){if(next!=null)latest.callback.accept(next);}void setHomeReturnCallback(java.util.function.IntConsumer cb){homeReturn=cb;} void watch(){}void watch(boolean newAdmission){if(newAdmission)admissions++;}void refresh(){}void suspendPolling(){}void close(){}
 }
 class HomeNavigationSurfacePolicy {static final String NATIVE_WINDOW="native",FULLSCREEN="full";
 static String mode(android.app.Activity a){return NATIVE_WINDOW;}}
@@ -91,6 +89,17 @@ static String transition(android.app.Activity a){return "bridge";}static boolean
 class NavigationProvider {static final String ORGANIC_MAPS_INCAR="app.organicmaps.incar";static int launches;
 static boolean hasLauncherActivity(android.app.Activity a,String p){return true;}
 static boolean open(android.app.Activity a,String p,android.location.Location l){launches++;return true;}}
+''')
+    return package
+
+
+@unittest.skipUnless(has_java_compiler(), 'Java compiler module required')
+class ControllerRecoveryTests(unittest.TestCase):
+    def test_recovery_without_more_lifecycle_callbacks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = write_controller_fixture(root)
+            (package / 'FakeBackend.java').write_text(r'''package com.cbkii.ts18launcher;
 class RawFreeformTaskBackend implements NavigationSurfaceBackend {
 static boolean pendingThenReady;static String coldPolicy="";public void setColdLaunchPolicy(String p){coldPolicy=p;}
 static int presents,resumes,verifies,fullscreens,statuses,departures,suspends,homeReturns,returnedTask;static long deadline;static boolean delayed,holdFullscreen,peerResume,peerVerify,holdStatus;static Callback held,heldStatus;static String fullscreenCode="ROOT_UNAVAILABLE";static long workMs;static String first="TASK_OBSERVATION_UNCERTAIN";static boolean resumeMiss,alwaysMiss,bootstrapMode,statusAbsentOnce,resumeUserActivity,verifyHidden;static String statusTop;
@@ -99,19 +108,24 @@ static NavigationHelperResult good(){return NavigationHelperResult.parse("OK cod
 public void present(String p,String c,NavigationWindowBounds b,int t,int id,Callback cb){presents++;if(delayed){held=cb;return;}android.os.SystemClock.now=Math.min(deadline,android.os.SystemClock.now+workMs);
 if(alwaysMiss||presents==1){
  if("BOOTSTRAP_PENDING".equals(first))cb.onResult(NavigationHelperResult.withCode(good(),first,""));
+ else if("USER_ACTIVITY".equals(first))cb.onResult(NavigationHelperResult.withCode(
+   NavigationHelperResult.parse(good().raw.replace("MwmActivity","settings.SettingsActivity")),first,""));
+ else if("INVISIBLE".equals(first))cb.onResult(NavigationHelperResult.parse(good().raw.replace("visible=1","visible=0")));
+ else if("UNDRAWN".equals(first))cb.onResult(NavigationHelperResult.parse(good().raw.replace("drawn=1","drawn=0")));
  else if("HIDDEN".equals(first))cb.onResult(NavigationHelperResult.parse(good().raw.replace("visible=1 drawn=1","visible=unknown drawn=unknown")));
  else cb.onResult(NavigationHelperResult.failure(first,""));
 }else cb.onResult(good());}
 public void verify(String p,NavigationWindowBounds b,int t,Callback cb){verifies++;if(verifyHidden){cb.onResult(NavigationHelperResult.parse(good().raw.replace("visible=1 drawn=1","visible=0 drawn=unknown")));return;}cb.onResult(bootstrapMode?NavigationHelperResult.withCode(good(),"WINDOWING_MODE_MISMATCH",""):peerVerify?NavigationHelperResult.parse(good().raw.replace("visible=1 drawn=1","visible=unknown drawn=unknown method=N2 phase=task-observation")):good());}
 public void resume(String p,NavigationWindowBounds b,int t,String h,int ht,Callback cb){resumes++;if(resumeUserActivity){cb.onResult(NavigationHelperResult.failure("USER_ACTIVITY",""));return;}
+if(verifyHidden&&"INVISIBLE".equals(first)){cb.onResult(NavigationHelperResult.parse(good().raw.replace("visible=1","visible=0")));return;}
 if(resumeMiss){resumeMiss=false;cb.onResult(NavigationHelperResult.failure("FOREGROUND_CHANGED",""));}else cb.onResult(peerResume?NavigationHelperResult.parse(good().raw.replace("visible=1 drawn=1","visible=unknown drawn=unknown phase=peer-surface")):good());}
 public void status(String p,int t,Callback cb){statuses++;if(holdStatus){heldStatus=cb;return;}if(presents==0){cb.onResult(NavigationHelperResult.failure("TASK_NOT_FOUND",""));return;}if(statusAbsentOnce){statusAbsentOnce=false;cb.onResult(NavigationHelperResult.failure("TASK_NOT_FOUND",""));return;}android.os.SystemClock.now=Math.min(deadline,android.os.SystemClock.now+workMs);if(statusTop!=null&&!alwaysMiss&&!bootstrapMode){cb.onResult(NavigationHelperResult.parse(good().raw.replace("app.organicmaps.incar/app.organicmaps.MwmActivity",statusTop)));return;}cb.onResult(alwaysMiss?NavigationHelperResult.failure(first,""):bootstrapMode?NavigationHelperResult.parse(good().raw.replace("windowingMode=5","windowingMode=1").replace("bounds=0,100,1100,700","bounds=0,0,0,0")):good());}
 public void fullscreen(String p,String c,int t,Callback cb){fullscreens++;if(pendingThenReady){if(fullscreens==1){cb.onResult(NavigationHelperResult.failure("LAUNCH_PENDING",""));return;}if(!"manual".equals(coldPolicy)){cb.onResult(NavigationHelperResult.failure("AUTOSTART_DISABLED_OR_UNAVAILABLE",""));return;}fullscreenCode="SUCCESS";}if(holdFullscreen){held=cb;return;}cb.onResult(("SUCCESS".equals(fullscreenCode)||"BAD_BOUNDS".equals(fullscreenCode))?NavigationHelperResult.parse(good().raw.replace("windowingMode=5","windowingMode=1").replace("bounds=0,100,1100,700","BAD_BOUNDS".equals(fullscreenCode)?"bounds=0,100,1100,700":"bounds=0,0,1280,720 geometry=fullscreen")):NavigationHelperResult.failure(fullscreenCode,""));}
 public void returnHome(String p,int task,String h,int ht,Callback cb){homeReturns++;returnedTask=task;cb.onResult(NavigationHelperResult.failure("RETURN_HOME_REFUSED","platform boundary"));}
 public void backgroundFullscreen(String p,int t,String h,int ht,boolean e,Callback cb){departures++;cb.onResult(good());}
 public void suspend(String p,int t,String h,int ht,Callback cb){suspends++;cb.onResult(good());}public void destroy(){}
-static void reset(){pendingThenReady=false;CompactStartupClient.Snapshot.fresh=true;CompactStartupClient.next=CompactStartupClient.Snapshot.known();coldPolicy="";presents=resumes=verifies=fullscreens=statuses=departures=suspends=homeReturns=returnedTask=0;delayed=holdFullscreen=peerResume=peerVerify=holdStatus=false;held=heldStatus=null;TestingProfiles.nav="N1";fullscreenCode="ROOT_UNAVAILABLE";android.app.Activity.focused=true;alwaysMiss=resumeMiss=bootstrapMode=statusAbsentOnce=resumeUserActivity=verifyHidden=false;statusTop=null;first="TASK_OBSERVATION_UNCERTAIN";
-NavigationProvider.launches=0;MediaEventTrace.events.clear();workMs=0;android.os.SystemClock.now=1000;android.view.View.jobs.clear();}}
+static void reset(){android.os.SystemClock.now=1000;pendingThenReady=false;CompactStartupClient.Snapshot.fresh=true;CompactStartupClient.next=CompactStartupClient.Snapshot.known();coldPolicy="";presents=resumes=verifies=fullscreens=statuses=departures=suspends=homeReturns=returnedTask=0;delayed=holdFullscreen=peerResume=peerVerify=holdStatus=false;held=heldStatus=null;TestingProfiles.nav="N1";fullscreenCode="ROOT_UNAVAILABLE";android.app.Activity.focused=true;alwaysMiss=resumeMiss=bootstrapMode=statusAbsentOnce=resumeUserActivity=verifyHidden=false;statusTop=null;first="TASK_OBSERVATION_UNCERTAIN";
+NavigationProvider.launches=0;MediaEventTrace.events.clear();workMs=0;android.view.View.jobs.clear();}}
 ''')
             (package / 'Harness.java').write_text(r'''package com.cbkii.ts18launcher;
 public class Harness {
@@ -194,6 +208,74 @@ public static void main(String[] args)throws Exception{
  java.lang.reflect.Method retry=NavigationWindowController.class.getDeclaredMethod("retry");retry.setAccessible(true);
  retry.invoke(c);retry.invoke(c);RawFreeformTaskBackend.delayed=false;RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());
  android.view.View.drain();check(p.configured==1&&RawFreeformTaskBackend.presents==1&&RawFreeformTaskBackend.resumes==1,"queued Retry failed to reuse the admitted task once");
+ // Queued Retry must run once within the original tap budget, even behind a slow worker.
+ RawFreeformTaskBackend.reset();RawFreeformTaskBackend.delayed=true;p=new NativeNavigationPanel();c=start(p);
+ int[] manualRequests={0};c.setExplicitNavigationListener(()->manualRequests[0]++);
+ android.os.SystemClock.now=4000;p.retry.run();android.os.SystemClock.now=27000;
+ RawFreeformTaskBackend.delayed=false;RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());
+ check(manualRequests[0]==1 && RawFreeformTaskBackend.deadline==49000,"queued Retry replayed the action or extended its deadline");
+ check(CompactStartupClient.latest.admissions==2,"Retry did not renew bounded peer observation");c.destroy();
+ // Watchdog expiry is an ambiguous result. Find any task admitted by the old operation first.
+ RawFreeformTaskBackend.reset();RawFreeformTaskBackend.delayed=true;p=new NativeNavigationPanel();c=start(p);
+ android.os.SystemClock.now=21000;p.retry.run();RawFreeformTaskBackend.delayed=false;
+ android.view.View.drain();
+ check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==1&&RawFreeformTaskBackend.resumes==1
+       &&RawFreeformTaskBackend.deadline==66000,"queued Retry blindly launched after watchdog expiry");
+ RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());
+ check(p.configured==1,"late result undid watchdog recovery");c.destroy();
+ // A matching renderer cannot override a known hidden or undrawn window.
+ for(String issue:new String[]{"INVISIBLE","UNDRAWN"}){
+   RawFreeformTaskBackend.reset();RawFreeformTaskBackend.first=issue;p=new NativeNavigationPanel();c=start(p);
+   check(!c.startupNavigationReady() && p.configured==0,"invisible map immediately declared ready: "+issue);
+   android.view.View.drain();
+   check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==1&&RawFreeformTaskBackend.resumes==1,
+         "did not recover hidden task in place: "+issue);c.destroy();
+ }
+ RawFreeformTaskBackend.reset();RawFreeformTaskBackend.first="INVISIBLE";RawFreeformTaskBackend.verifyHidden=true;
+ p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
+ check(!c.startupNavigationReady() && p.configured==0 && p.error.contains("PRESENTATION_UNCONFIRMED")
+       && RawFreeformTaskBackend.presents==1 && RawFreeformTaskBackend.resumes<=3,
+       "persistent hidden stack escaped recovery budget");c.destroy();
+ // Expired HOME receipts should not latch every subsequent HOME in the same launcher instance.
+ RawFreeformTaskBackend.reset();RawFreeformTaskBackend.alwaysMiss=true;p=new NativeNavigationPanel();c=start(p);
+ android.view.View.drain();int failedAttempts=RawFreeformTaskBackend.presents;
+ android.os.SystemClock.now+=60000;RawFreeformTaskBackend.alwaysMiss=false;
+ c.onHomeVisible();check(RawFreeformTaskBackend.presents==failedAttempts,"layout revived a failed request");
+ c.onHomeVisible(true);android.view.View.drain();
+ check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==failedAttempts,"warm HOME stranded behind the old failure");c.destroy();
+ // Retry can land on the app's settings. A long stay must not retain the old launch deadline.
+ RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
+ RawFreeformTaskBackend.resumeUserActivity=true;p.retry.run();
+ CompactStartupClient.next=new CompactStartupClient.Snapshot(true,true,false,42);CompactStartupClient.deliver();
+ android.os.SystemClock.now+=90000;RawFreeformTaskBackend.resumeUserActivity=false;
+ CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();android.view.View.drain();
+ check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==1,"old Retry timed out after Maps settings closed");c.destroy();
+ // A pre-dispatch refusal while reading cold preferences must require a new enabled receipt.
+ RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.first="AUTOSTART_DISABLED_OR_UNAVAILABLE";
+ p=new NativeNavigationPanel();c=start(p);
+ check(!c.startupNavigationBusy(),"undispatched work retained bootstrap authority");
+ RawFreeformTaskBackend.statusAbsentOnce=true;
+ CompactStartupClient.next=new CompactStartupClient.Snapshot(true,false,false,-1);CompactStartupClient.deliver();
+ check(RawFreeformTaskBackend.presents==1,"disabled consent relaunched Maps");
+ android.os.SystemClock.now+=500;CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();android.view.View.drain();
+ check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==2,"fresh enabled receipt failed to recover");c.destroy();
+ RawFreeformTaskBackend.reset();RawFreeformTaskBackend.first="AUTOSTART_DISABLED_OR_UNAVAILABLE";
+ p=new NativeNavigationPanel();c=start(p);
+ check(RawFreeformTaskBackend.presents==1,"refusal retried without new evidence");
+ CompactStartupClient.deliver();check(RawFreeformTaskBackend.presents==1,"stale receipt rearmed a refusal");
+ android.os.SystemClock.now+=500;CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();android.view.View.drain();
+ check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==2,"same-value fresh receipt was ignored");c.destroy();
+ RawFreeformTaskBackend.reset();RawFreeformTaskBackend.first="AUTOSTART_DISABLED_OR_UNAVAILABLE";
+ RawFreeformTaskBackend.alwaysMiss=true;p=new NativeNavigationPanel();c=start(p);
+ for(int i=0;i<30;i++){android.os.SystemClock.now+=500;CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();}
+ check(RawFreeformTaskBackend.presents==2,"repeated refusals escaped single consent refresh");c.destroy();
+ // A task may appear with Settings already in front between discovery and cold admission.
+ RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.first="USER_ACTIVITY";
+ CompactStartupClient.next=new CompactStartupClient.Snapshot(true,true,false,42);p=new NativeNavigationPanel();c=start(p);
+ check(c.startupTaskId()==42&&!c.startupNavigationBusy()&&p.starting.contains("Open in Maps")&&p.error.isEmpty(),
+       "initial Maps settings became a terminal launch failure");
+ android.os.SystemClock.now+=90000;CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();
+ android.view.View.drain();check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==1,"settings return duplicated launch");c.destroy();
  // Repeated HOME visibility is not a new HOME admission after real input.
  RawFreeformTaskBackend.reset();CompactStartupClient.next=CompactStartupClient.Snapshot.unknown();p=new NativeNavigationPanel();c=start(p);
  c.cancelAutomaticColdStart();c.onHomeVisible();CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();android.view.View.drain();

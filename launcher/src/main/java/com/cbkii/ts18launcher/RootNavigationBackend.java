@@ -11,8 +11,6 @@ import java.util.concurrent.Executors;
 abstract class RootNavigationBackend implements NavigationSurfaceBackend {
     private static final long KNOWN_TASK_RECHECK_DELAY_MS = 180L;
 
-    private enum AbsenceEvidence { TASK_PRESENT, ABSENT, UNKNOWN }
-
     private final Context context;
     private final NavigationRootHelper helper;
     private final ExecutorService executor;
@@ -180,10 +178,7 @@ abstract class RootNavigationBackend implements NavigationSurfaceBackend {
         NavigationHelperResult first = operation.run();
         if (taskId > 0 && "TASK_OBSERVATION_UNCERTAIN".equals(first.code) && !destroyed) {
             NavigationHelperResult discovered = helper.run("status", packageName, "0");
-            if (discovered.success && discovered.taskId > 0 && discovered.taskId != taskId
-                    && discovered.userId == AndroidUserId.current()
-                    && packageName.equals(discovered.packageName)
-                    && discovered.component.startsWith(packageName + "/"))
+            if (isReplacement(discovered, packageName, taskId))
                 return NavigationHelperResult.withCode(discovered, "TASK_REPLACED", "read-only reacquisition");
         }
         if (taskId <= 0 || !"TASK_NOT_FOUND".equals(first.code) || destroyed) {
@@ -196,7 +191,7 @@ abstract class RootNavigationBackend implements NavigationSurfaceBackend {
             Thread.sleep(Math.min(KNOWN_TASK_RECHECK_DELAY_MS, remaining()));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return first;
+            return NavigationHelperResult.failure("TASK_OBSERVATION_UNCERTAIN", "recheck interrupted");
         }
         if (destroyed) return first;
         NavigationHelperResult second = operation.run();
@@ -207,12 +202,17 @@ abstract class RootNavigationBackend implements NavigationSurfaceBackend {
             return second;
         }
 
-        AbsenceEvidence evidence = corroborateKnownTask(packageName, taskId);
+        NavigationHelperResult live = corroborateKnownTask(packageName, taskId);
         android.util.Log.i("TS18Nav", "known-task corroboration phase=" + phase
-                + " package=" + packageName + " task=" + taskId + " evidence=" + evidence);
-        if (evidence == AbsenceEvidence.ABSENT) return second;
+                + " package=" + packageName + " task=" + taskId + " evidence=" + live.code
+                + " observedTask=" + live.taskId);
+        if (!live.success && "TASK_NOT_FOUND".equals(live.code)) return second;
+        // The old task can die while another instance has already reached Maps. Preserve the
+        // independent identity as a hint only. The controller must observe that exact task again.
+        if (isReplacement(live, packageName, taskId))
+            return NavigationHelperResult.withCode(live, "TASK_REPLACED", "independent live task");
 
-        String detail = "same-parser miss; independent evidence=" + evidence;
+        String detail = "same-parser miss; independent evidence=" + live.code;
         if ("resume".equals(phase)) {
             // Resume already has a non-mutating foreground-changed path in the controller.
             return NavigationHelperResult.failure("FOREGROUND_CHANGED", detail);
@@ -225,14 +225,20 @@ abstract class RootNavigationBackend implements NavigationSurfaceBackend {
         return NavigationHelperResult.failure("TASK_OBSERVATION_UNCERTAIN", detail);
     }
 
-    private AbsenceEvidence corroborateKnownTask(String packageName, int taskId) {
-        if (!safePackage(packageName) || taskId <= 0) return AbsenceEvidence.UNKNOWN;
+    private static boolean isReplacement(NavigationHelperResult live, String packageName, int taskId) {
+        return live.success && live.taskId > 0 && live.taskId != taskId
+                && live.userId == AndroidUserId.current() && live.displayId == 0
+                && (live.windowingMode == 1 || live.windowingMode == 5)
+                && packageName.equals(live.packageName) && live.component.startsWith(packageName + "/")
+                && live.component.length() > packageName.length() + 1;
+    }
+
+    private NavigationHelperResult corroborateKnownTask(String packageName, int taskId) {
         // Explicitly bypass the broker: shell status inspects Activity dumps, Recents and stacks.
         // Repeating getAllStackInfos is persistence over time, not independent absence evidence.
-        if (remaining() < 1500L || destroyed) return AbsenceEvidence.UNKNOWN;
-        NavigationHelperResult live = helper.run("status-shell", packageName, "0");
-        if (live.success) return AbsenceEvidence.TASK_PRESENT;
-        return "TASK_NOT_FOUND".equals(live.code) ? AbsenceEvidence.ABSENT : AbsenceEvidence.UNKNOWN;
+        if (!safePackage(packageName) || taskId <= 0 || remaining() < 1500L || destroyed)
+            return NavigationHelperResult.failure("TASK_OBSERVATION_UNCERTAIN", "corroboration unavailable");
+        return helper.run("status-shell", packageName, "0");
     }
 
     private static boolean safePackage(String packageName) {

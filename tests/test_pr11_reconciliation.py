@@ -58,7 +58,7 @@ class Pr11ReconciliationTests(unittest.TestCase):
         present = backend.split("@Override public void present", 1)[1].split(
             "@Override public void verify", 1
         )[0]
-        corroborate = backend.split("private AbsenceEvidence corroborateKnownTask", 1)[1].split(
+        corroborate = backend.split("private NavigationHelperResult corroborateKnownTask", 1)[1].split(
             "private static boolean safePackage", 1
         )[0]
         self.assertLess(present.index('helper.run("verify-native"'),
@@ -66,8 +66,8 @@ class Pr11ReconciliationTests(unittest.TestCase):
         self.assertIn("retryKnownTaskMiss", present)
         self.assertIn("TASK_OBSERVATION_UNCERTAIN", present)
         self.assertIn("return verified", present)
-        self.assertIn('helper.run("status-shell", packageName, "0")', corroborate)
-        self.assertIn('"TASK_NOT_FOUND".equals(live.code)', corroborate)
+        self.assertIn('return helper.run("status-shell", packageName, "0")', corroborate)
+        self.assertIn('!live.success && "TASK_NOT_FOUND".equals(live.code)', backend)
         self.assertNotIn('pidof', corroborate)
 
     def test_parked_known_task_is_focused_before_reporting_windowed(self):
