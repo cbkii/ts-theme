@@ -426,6 +426,14 @@ final class NavigationWindowController {
         if (state == State.DESTROYED) return;
         focusGeneration++; // onStop supersedes the pending focus-only departure.
         pendingSuspendReason = ""; // A hidden drawer must not park a task by focusing HOME.
+        // A touch can yield an admitted N2 launch before Recents covers HOME. That stop
+        // is no longer owned by Maps. Keep the worker and its launch claim, but allow
+        // guarded departure on a late success and warm reuse on the next real HOME.
+        // An explicit Retry still owns its bootstrap across Splash and a masked source
+        // handoff remains internal.
+        if (normalBootstrapInFlight && startupPresentationLease == null && automaticColdYielded
+                && desiredPresentation == Presentation.BACKGROUND_FULLSCREEN && !retryRequested)
+            normalBootstrapInFlight = false;
         homeStopped = true; internalHomeStop = startupPresentationLease != null || normalBootstrapInFlight;
         externalLaunchGeneration++;
         // A verified resize can still be waiting on a renderer frame. Once another

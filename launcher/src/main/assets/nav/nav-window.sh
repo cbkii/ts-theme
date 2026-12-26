@@ -138,6 +138,7 @@ in_task && !matched && /^[[:space:]]*\* TaskRecord\{/ && (index($0, " A=" pkg " 
   task_mode=current_mode
   task_bounds=(pending_bounds != "unknown" ? pending_bounds : current_stack_bounds)
   task_component="unknown"
+  highest_history=-1
   task_pip="unknown"
   line=$0
   if (line ~ /StackId=[0-9]+/) {
@@ -149,13 +150,23 @@ in_task && !matched && /^[[:space:]]*\* TaskRecord\{/ && (index($0, " A=" pkg " 
   if (explicit_mode != "") task_mode=explicit_mode
   next
 }
-matched && /^[[:space:]]*\*?[[:space:]]*Hist #0:/ {
-  hist0=1
-  component=activity_record_component($0)
-  if (component != "") task_component=component
+# Android Q prints mActivities from the highest index down to the base.
+# Still require #0 for a complete task. Never borrow a lower Activity when
+# the top is unreadable or belongs to an in-task permission flow.
+matched && /^[[:space:]]*\*?[[:space:]]*Hist #[0-9]+:/ {
+  history=$0
+  sub(/^[^#]*#/, "", history)
+  sub(/:.*/, "", history)
+  history+=0
+  if (history == 0) hist0=1
+  if (history > highest_history) {
+    highest_history=history
+    component=activity_record_component($0)
+    task_component=(component != "" ? component : "unknown")
+  }
   next
 }
-matched && hist0 && /mActivityComponent=/ && task_component == "unknown" {
+matched && highest_history >= 0 && history == highest_history && /mActivityComponent=/ && task_component == "unknown" {
   line=$0
   sub(/^.*mActivityComponent=/, "", line)
   sub(/[[:space:]].*$/, "", line)
@@ -863,14 +874,30 @@ move_task_fullscreen() {
   component="$TASK_COMPONENT"
   if [ "$WINDOWING_MODE" != 1 ]; then
     [ "$component" != unknown ] || fail COMPONENT_UNKNOWN
-    if ! run_bridge mode "$pkg" "$wanted_task" 1 1 >"$LAUNCH_OUTPUT" 2>&1; then
-      # Never redeliver an Activity over a legitimate foreign permission/settings flow.
-      if grep -q -E 'LEGITIMATE_FOREIGN_ACTIVITY|TASK_STACK_NOT_EXCLUSIVE|MODE_NOT_VERIFIED|TOP_ACTIVITY_UNOBSERVED' "$LAUNCH_OUTPUT"; then
+    PHASE=fullscreen-mode
+    run_bridge mode "$pkg" "$wanted_task" 1 1 >"$LAUNCH_OUTPUT" 2>/dev/null
+    mode_exit=$?
+    if [ "$mode_exit" = 0 ]; then
+      # The bridge can also exit successfully with NONE. Never clear bounds on
+      # a missing, replaced or unconfirmed task after a lost mode reply.
+      awk -v id="$wanted_task" -v top="$component" '
+        NR == 1 && NF == 8 && $1 == "FOUND" && $2 == id && $3 ~ /^[0-9]+$/ &&
+          $4 == "0" && $5 == "1" && $7 == top {valid=1}
+        END {exit !(valid && NR == 1)}' "$LAUNCH_OUTPUT" || fail FULLSCREEN_MODE_UNCONFIRMED
+    elif [ "$mode_exit" = 4 ] && [ "$(cat "$LAUNCH_OUTPUT")" = "UNSUPPORTED MODE_METHOD" ]; then
+      # Exact API absence was established before invocation. Recheck task,
+      # component and foreground before the only Activity delivery.
+      require_task "$pkg" "$wanted_task" 1
+      if [ "$TASK_COMPONENT" != "$component" ] || [ "$WINDOWING_MODE" != 5 ] || [ "$DISPLAY_ID" != 0 ]; then
         fail FULLSCREEN_POLICY_BLOCKED
       fi
-      # Explicit-user fallback only: the already-proven exact-task transition.
+      require_home_presentation "$wanted_task"
       bounded am start --user "$ANDROID_USER" --display 0 --windowingMode 1 --task "$wanted_task" \
         -f 0x20000000 -n "$component" >"$LAUNCH_OUTPUT" 2>&1 || fail FULLSCREEN_FAILED
+    elif grep -q -E 'LEGITIMATE_FOREIGN_ACTIVITY|TASK_STACK_NOT_EXCLUSIVE|MODE_NOT_VERIFIED|TOP_ACTIVITY_UNOBSERVED' "$LAUNCH_OUTPUT"; then
+      fail FULLSCREEN_POLICY_BLOCKED
+    else
+      fail FULLSCREEN_MODE_UNCONFIRMED
     fi
   else
     PHASE=focus

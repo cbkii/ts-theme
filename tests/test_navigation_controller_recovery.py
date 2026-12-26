@@ -195,6 +195,25 @@ public static void main(String[] args)throws Exception{
  RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
  android.app.Activity.focused=false;c.onHomeFocusLost();c.onHomeStopped();android.view.View.drain();
  check(RawFreeformTaskBackend.departures==1,"focus timer duplicated HOME departure");c.destroy();
+ // Recents can replace HOME directly after a touch yields an in-flight cold
+ // request. No launcher shortcut runs launchAfterSuspension on this path.
+ for(boolean returnedFirst:new boolean[]{true,false}){
+   RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.delayed=true;
+   p=new NativeNavigationPanel();c=start(p);c.cancelAutomaticColdStart("touch");
+   c.onHomeStopped();
+   if(returnedFirst)c.onHomeVisible();
+   RawFreeformTaskBackend.delayed=false;
+   RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());android.view.View.drain();
+   if(!returnedFirst){
+     check(RawFreeformTaskBackend.departures==1&&RawFreeformTaskBackend.externalGuard
+           &&p.configured==0,"yielded compact map had no external foreground guard");
+     c.onHomeVisible();android.view.View.drain();
+   }
+   check(c.startupNavigationReady()&&RawFreeformTaskBackend.resumes==1
+         &&RawFreeformTaskBackend.presents==1&&RawFreeformTaskBackend.departures==(returnedFirst?0:1),
+         "Recents return after yield stranded the map or replayed the cold start, returnedFirst="+returnedFirst);
+   c.destroy();
+ }
  // An external app can win focus before an already admitted N2 callback identifies Maps.
  RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.delayed=true;
  p=new NativeNavigationPanel();c=start(p);c.launchAfterSuspension(()->{});c.onHomeStopped();

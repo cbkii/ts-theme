@@ -66,6 +66,8 @@ elif cmd == 'dumpsys':
         print('    Task id #%s' % task)
         if not s.get('unknown_bounds'): print('    mBounds=Rect(%s, %s - %s, %s)' % tuple(bounds))
         print('    * TaskRecord{fake #%s A=%s U=0 StackId=%s sz=1}' % (task, pkg, stack))
+        if task == 42 and 'history_top' in s:
+            print('      * Hist #1: ActivityRecord{fake u0 %s t42}' % s['history_top'])
         print('      * Hist #0: ActivityRecord{fake u0 %s t%s}' % (component, task))
     pkg = 'app.organicmaps.incar/app.organicmaps.MwmActivity' if s['focus'] == 42 else 'com.cbkii.ts18launcher/.HomeAlias'
     print('  mResumedActivity: ActivityRecord{fake u0 %s t%s}' % (pkg, s['focus']))
@@ -99,6 +101,8 @@ elif cmd == 'app_process':
         sys.exit(0)
     if not s.get('nav_alive', True): print('NONE'); sys.exit(0)
     if a[0] != 'status':
+        if a[0] == 'mode' and s.get('mode_method_absent'):
+            print('UNSUPPORTED MODE_METHOD'); sys.exit(4)
         if s.get('bridge_top_missing'):
             print('UNKNOWN IllegalStateException TOP_ACTIVITY_UNOBSERVED'); sys.exit(1)
         if s.get('foreign_top'):
@@ -112,6 +116,10 @@ elif cmd == 'app_process':
             if not s.get('retain_compact_bounds'): s['bounds'] = [0,0,1280,720]
         if a[5] == '1': s['focus'] = 42
         write_state(s)
+        if a[0] == 'mode' and 'lost_mode_reply' in s:
+            # The binder accepted the mutation but the caller lost the reply.
+            print(s.get('mode_output', ''))
+            sys.exit(s['lost_mode_reply'])
     component = 'unknown' if s.get('unknown_top') else 'app.organicmaps.incar/app.organicmaps.MwmActivity'
     if a[0] == 'verify-fullscreen' and (s['mode'] != 1 or s['bounds'] != [0,0,1280,720]):
         print('UNKNOWN IllegalStateException GEOMETRY_NOT_VERIFIED'); sys.exit(1)
@@ -522,6 +530,31 @@ class NavigationLifecycleTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout)
         self.assertEqual([0,0,1280,720], state['bounds'])
 
+    def test_fullscreen_never_redelivers_after_an_uncertain_mode_change(self):
+        for code, output in ((124, ''), (1, 'UNKNOWN RemoteException failed'),
+                             (1, 'UNSUPPORTED MODE_METHOD'), (4, 'other'),
+                             (0, 'NONE'), (0, 'FOUND 98 4 0 1 0,0,1280,720 other/.Map unknown')):
+            with self.subTest(code=code, output=output):
+                result, state = self.run_helper(['fullscreen','0','app.organicmaps.incar','42'],
+                    bridge_available=True, lost_mode_reply=code, mode_output=output)
+                self.assertEqual(1, state['mode'])
+                self.assertEqual(0, state['start_dispatches'])
+                self.assertEqual([['bridge', 'mode']], [c[:2] for c in state['commands']])
+                self.assertIn('FAIL code=FULLSCREEN_MODE_UNCONFIRMED', result.stdout)
+
+    def test_fullscreen_refusal_never_dispatches_an_activity(self):
+        result, state = self.run_helper(['fullscreen','0','app.organicmaps.incar','42'])
+        self.assertEqual(0, state['start_dispatches'])
+        self.assertIn('FAIL code=FULLSCREEN_MODE_UNCONFIRMED', result.stdout)
+
+    def test_fullscreen_compatibility_requires_positive_pre_dispatch_evidence(self):
+        result, state = self.run_helper(['fullscreen','0','app.organicmaps.incar','42'],
+            bridge_available=True, mode_method_absent=True)
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertEqual(1, state['start_dispatches'])
+        self.assertIn('--task',state['commands'][0])
+        self.assertIn('OK code=FULLSCREEN', result.stdout)
+
     def test_fullscreen_rejects_stale_input_after_task_and_window_expand(self):
         result, state = self.run_helper(['fullscreen','0','app.organicmaps.incar','42'],
             bridge_available=True, input_frame='[0,0][1131,561]')
@@ -573,6 +606,25 @@ class NavigationLifecycleTest(unittest.TestCase):
             'app.organicmaps.incar/app.organicmaps.SplashActivity', '0', '141', '1131', '702', '42', '1'],
             mode=1, focus=7, transition='bridge')
         self.assertIn('TASK_MODE_METHOD_BLOCKED', result.stdout)
+        self.assertEqual(0, state['start_dispatches'])
+
+    def test_history_top_guards_compact_transition_above_renderer(self):
+        for top, reason in [('app.organicmaps.incar/app.organicmaps.SettingsActivity', 'USER_ACTIVITY'),
+                            ('com.android.permissioncontroller/.Grant', 'COMPONENT_MISMATCH'),
+                            ('unreadable', 'COMPONENT_UNKNOWN')]:
+            with self.subTest(top=top):
+                result, state = self.run_helper(
+                    ['present-native', '0', 'app.organicmaps.incar',
+                     'app.organicmaps.incar/app.organicmaps.SplashActivity', '0', '141', '1131', '702', '42', '1'],
+                    history_top=top, mode=1, focus=7, bridge_available=True)
+                self.assertIn('code=' + reason, result.stdout)
+                self.assertEqual([], state['commands'])
+
+    def test_history_top_renderer_can_finish_fullscreen_above_bootstrap(self):
+        result, state = self.run_helper(['fullscreen', '0', 'app.organicmaps.incar', '42'],
+            nav_component='app.organicmaps.DownloadResourcesActivity',
+            history_top='app.organicmaps.incar/app.organicmaps.MwmActivity', bridge_available=True)
+        self.assertIn('code=FULLSCREEN ', result.stdout)
         self.assertEqual(0, state['start_dispatches'])
 
     def test_bootstrap_is_observed_without_focus_resize_or_redelivery(self):

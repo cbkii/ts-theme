@@ -80,7 +80,17 @@ public final class NavTaskBridge {
                         // clear may still be propagating through WMS at this instant.
                     }
                 } else {
-                    Method setMode = api.getMethod("setTaskWindowingMode", int.class, int.class, boolean.class);
+                    Method setMode;
+                    try {
+                        setMode = api.getMethod("setTaskWindowingMode", int.class, int.class, boolean.class);
+                    } catch (NoSuchMethodException unavailable) {
+                        // Only this pre-dispatch outcome permits the explicit fullscreen compatibility path.
+                        // A refusal, invocation error or lost reply cannot establish that no change ran.
+                        if (!"mode".equals(action) || mode != 1 || !toTop) throw unavailable;
+                        System.out.println("UNSUPPORTED MODE_METHOD");
+                        System.exit(4);
+                        return;
+                    }
                     if ("probe-mode".equals(action)) { mode = observed.mode; toTop = false; }
                     setMode.invoke(service, observed.id, mode, toTop);
                 }

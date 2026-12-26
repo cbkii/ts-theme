@@ -172,7 +172,20 @@ class NativeNavigationWindowContractTest(unittest.TestCase):
             'in_task && !matched && /^[[:space:]]*\\* TaskRecord\\{/',
             self.helper,
         )
-        self.assertIn('matched && /^[[:space:]]*\\*?[[:space:]]*Hist #0:/', self.helper)
+        self.assertIn(r'matched && /^[[:space:]]*\*?[[:space:]]*Hist #[0-9]+:/', self.helper)
+
+    def test_activity_history_requires_base_and_reads_only_top_details(self):
+        dump = (FIXTURES / "nav-activity-physical-nested-task.txt").read_text()
+        prefix, base = dump.split("        Hist #0:", 1)
+        top = ("        Hist #1: ActivityRecord{component-redacted}\n"
+               "          mActivityComponent=app.organicmaps.incar/app.organicmaps.SettingsActivity\n")
+        for suffix, expected in [("", "NONE"), ("        Hist #0:" + base,
+                "FOUND 9133 4 0 1 0,0,0,0 app.organicmaps.incar/app.organicmaps.SettingsActivity 0")]:
+            result = subprocess.run(["awk", "-v", "pkg=app.organicmaps.incar", "-v", "hint=0",
+                                     "-v", "target_user=0", self.task_awk],
+                                    input=prefix + top + suffix, text=True, capture_output=True, check=True)
+            self.assertEqual(expected, result.stdout.strip())
+
 
     def test_foreground_parser_reads_resumed_task_identity(self):
         self.assertEqual("9258", self.parse_foreground_fixture("nav-activity-fullscreen.txt"))

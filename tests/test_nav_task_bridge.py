@@ -121,6 +121,7 @@ public class ActivityTaskManager {
   }
   public void setTaskWindowingMode(int id,int mode,boolean toTop){
    System.out.println("CALL task="+id+" mode="+mode+" toTop="+toTop);
+   if("mode-error".equals(scenario))throw new IllegalStateException("UNSUPPORTED MODE_METHOD");
    s.configuration.windowConfiguration.mode=mode;
   }
  }
@@ -154,14 +155,36 @@ class NavTaskBridgeTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.temp.cleanup()
 
-    def run_bridge(self, action="status", hint="42", scenario="normal", mode="1", to_top="0"):
+    def run_bridge(self, action="status", hint="42", scenario="normal", mode="1", to_top="0", classpath=None):
         args = [action, "0", "app.organicmaps.incar", hint]
         if action == "reacquire-recent": args += [mode]
         elif action not in ("status", "recent-task"): args += [mode, to_top]
-        return subprocess.run(["java", "-cp", str(self.work),
+        return subprocess.run(["java", "-cp", classpath or str(self.work),
                                "com.cbkii.ts18launcher.NavTaskBridge", *args],
                               env={**os.environ, "SCENARIO": scenario},
                               capture_output=True, text=True, timeout=5)
+
+    def test_only_pre_dispatch_api_absence_authorises_explicit_fullscreen_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            api = Path(tmp) / "IActivityTaskManager.java"
+            api.write_text(STUBS["android/app/IActivityTaskManager.java"].replace(
+                "void setTaskWindowingMode(int id,int mode,boolean toTop);", ""))
+            subprocess.run(["java", "-m", "jdk.compiler/com.sun.tools.javac.Main", "-cp", str(self.work),
+                            "-d", tmp, str(api)], check=True, timeout=20)
+            cp = os.pathsep.join([tmp, str(self.work)])
+            result = self.run_bridge("mode", to_top="1", classpath=cp)
+            self.assertEqual(4, result.returncode, result.stdout + result.stderr)
+            self.assertEqual("UNSUPPORTED MODE_METHOD", result.stdout.strip())
+            for mode, top in [("1", "0"), ("5", "1")]:
+                other = self.run_bridge("mode", mode=mode, to_top=top, classpath=cp)
+                self.assertEqual(1, other.returncode)
+                self.assertIn("UNKNOWN NoSuchMethodException", other.stdout)
+
+    def test_mode_invocation_failure_is_never_a_pre_dispatch_signal(self):
+        result = self.run_bridge("mode", to_top="1", scenario="mode-error")
+        self.assertEqual(1, result.returncode)
+        self.assertIn("CALL task=42", result.stdout)
+        self.assertIn("UNKNOWN IllegalStateException", result.stdout)
 
     def test_clear_fullscreen_bounds_uses_null_on_exclusive_stack(self):
         result = self.run_bridge("clear-fullscreen-bounds", scenario="fullscreen")
