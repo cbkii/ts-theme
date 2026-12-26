@@ -38,7 +38,7 @@ class MetadataFadeRuntime(unittest.TestCase):
                 public void setHorizontalFadingEdgeEnabled(boolean enabled){}
                 public int getPaddingLeft(){return 5;} public int getPaddingRight(){return 5;}
                 public TextView getLayout(){return this;} public int getLineCount(){return 1;}
-                public float length=209.4f; public float getLineWidth(int i){return length;}
+                public float length=209.4f; public int measures; public float getLineWidth(int i){measures++;return length;}
                 int x;public int getScrollX(){return x;}public void scroll(int next){
                     int old=x;x=next;if(listener!=null)listener.onScrollChange(this,next,0,old,0);}
             }""",
@@ -54,6 +54,8 @@ public class Probe {
         var line=new android.widget.TextView();
         var row=new MetadataFadeRow(new android.content.Context(),line);
         if(draw(row)!=255)throw new AssertionError("overflow missing fade");
+        for(int x=1;x<=72;x++) line.scroll(x);
+        if(row.dirty||line.measures!=1)throw new AssertionError("opaque fade measured "+line.measures+" times");
         line.scroll(100);
         if(draw(row)!=0)throw new AssertionError("end of title obscured throughout the final hold");
         line.scroll(86);

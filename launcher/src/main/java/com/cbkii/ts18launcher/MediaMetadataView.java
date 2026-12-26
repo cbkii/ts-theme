@@ -26,6 +26,7 @@ final class MediaMetadataView extends LinearLayout {
     private String lastPrimary;
     private String lastSecondary;
     private String lastSourceIdentity;
+    private boolean primaryCentered;
     private String selectedSource = MediaSelection.MUSIC;
 
     MediaMetadataView(Context context) {
@@ -86,10 +87,10 @@ final class MediaMetadataView extends LinearLayout {
 
     private void renderSnapshot(MediaListenerService.Snapshot snapshot) {
         String selected = selectedSource;
-        String sourceIdentity = sourceIdentity(snapshot);
-        String appLabel = snapshot == null || snapshot.packageName.isEmpty()
+        boolean radio = MediaSelection.RADIO.equals(selected);
+        String sourceIdentity = statusPrimary == null ? sourceIdentity(snapshot) : selected + ":status:" + statusPrimary;
+        String appLabel = statusPrimary != null || snapshot == null || snapshot.packageName.isEmpty()
                 ? "" : AppResolver.labelFor(getContext(), snapshot.packageName, "");
-        if (statusPrimary != null) sourceIdentity = selected + ":status:" + statusPrimary;
         MediaTickerPolicy.Display display = statusPrimary != null
                 ? new MediaTickerPolicy.Display(statusPrimary, statusSecondary)
                 : MediaTickerPolicy.resolve(
@@ -98,9 +99,12 @@ final class MediaMetadataView extends LinearLayout {
                 appLabel,
                 selected,
                 snapshot == null ? "" : snapshot.packageName,
-                radioResolver.frequency(snapshot));
+                radio ? radioResolver.frequency(snapshot) : "");
 
-        primary.setGravity(MediaSelection.RADIO.equals(selected) ? Gravity.CENTER_VERTICAL : Gravity.BOTTOM);
+        if (radio != primaryCentered) {
+            primaryCentered = radio;
+            primary.setGravity(radio ? Gravity.CENTER_VERTICAL : Gravity.BOTTOM);
+        }
         MediaMetadataPolicy.Change change = MediaMetadataPolicy.update(
                 lastPrimary, lastSecondary, lastSourceIdentity, sourceIdentity,
                 display.primary, display.secondary);

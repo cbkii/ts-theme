@@ -46,7 +46,7 @@ class AutomotiveUi{static int dimen(android.content.Context c,int n){return 1;}s
 class MediaSelection{static String MUSIC="music",RADIO="radio";}
 class MediaListenerService {interface Observer {void onMediaStateChanged(Snapshot m,Snapshot r);}static void addObserver(Observer o){}static void removeObserver(Observer o){}
 static class Snapshot {int queueId;String trackIdentity(){return packageName+":"+title+":"+queueId;}String packageName,title,artist;Snapshot(String p,String t,String a){packageName=p;title=t;artist=a;}Snapshot(String p,String t,String a,boolean playing){this(p,t,a);}}}
-class AppResolver{static String labelFor(android.content.Context c,String p,String f){return p.equals("com.tw.media")?"Auxio":"NavRadio+";}}
+class AppResolver{static int labels;static String labelFor(android.content.Context c,String p,String f){labels++;return p.equals("com.tw.media")?"Auxio":"NavRadio+";}}
 class RadioProvider{static String resolvePackage(android.content.Context c){return "com.navimods.radio";}}
 class LauncherPrefs {static String lastSource(android.content.Context c){return "music";}static String KEY_MUSIC="music";static String lastMusicPackage(android.content.Context c){return "com.tw.media";}
 static String packageFor(android.content.Context c,String k){return "com.tw.media";}}
@@ -72,7 +72,9 @@ next.queueId++;
 feed(v,next,"music");
 check(SlowMarqueeTextView.schedules==before+2&&MetadataFadeRow.redraws==masks);
 feed(v,new MediaListenerService.Snapshot("com.tw.media","Track","Artist"),"music");
-v.setStatus("Unavailable","Retry");check(primary(v).equals("Unavailable"));
+check(RadioMetadataResolver.reads==0);
+int labels=AppResolver.labels;
+v.setStatus("Unavailable","Retry");check(primary(v).equals("Unavailable")&&AppResolver.labels==labels);
 v.setStatus("","");check(primary(v).equals("Track"));
 feed(v,new MediaListenerService.Snapshot("com.navimods.radio","Radio","FM"),"radio");check(primary(v).equals("FM"));
 check(RadioMetadataResolver.started);

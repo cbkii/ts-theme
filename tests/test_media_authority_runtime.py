@@ -18,7 +18,7 @@ class MediaAuthorityRuntimeTest(unittest.TestCase):
         files.pop('com/cbkii/ts18launcher/Harness.java')
         files['android/widget/TextView.java']=files['android/widget/TextView.java'].replace('public void setText(String s){text=s;}', 'public TextView getLayout(){return this;}public int getLineCount(){return 1;}public float lineWidth;public float getLineWidth(int i){return lineWidth>0?lineWidth:text.length()*10f;}public int writes;public enum BufferType{NORMAL} public void setText(String s){setText((CharSequence)s,BufferType.NORMAL);}public void setText(CharSequence s,BufferType b){text=s.toString();writes++;}public CharSequence getText(){return text;}')
         files['android/widget/TextView.java']=files['android/widget/TextView.java'].replace('public TextView(android.content.Context c){}', 'android.content.Context context;public TextView(android.content.Context c){context=c;}public TextView(android.content.Context c,android.util.AttributeSet a){context=c;}public android.content.res.Resources getResources(){return context.getResources();}public android.graphics.Paint getPaint(){return new android.graphics.Paint();}public int getPaddingLeft(){return 0;}public int getPaddingRight(){return 0;}')
-        files['android/view/View.java']=files['android/view/View.java'].replace('public void invalidate(){}', 'int scroll;public void scrollTo(int x,int y){scroll=x;}public int getScrollX(){return scroll;}public int getWidth(){return 400;}public int getVisibility(){return VISIBLE;}public void setHorizontalFadingEdgeEnabled(boolean v){}public void setFadingEdgeLength(int n){}protected void onSizeChanged(int w,int h,int ow,int oh){}public void invalidate(){}')
+        files['android/view/View.java']=files['android/view/View.java'].replace('public void invalidate(){}', 'int scroll;public int scrollCalls;public void scrollTo(int x,int y){scrollCalls++;scroll=x;}public int getScrollX(){return scroll;}public int getWidth(){return 400;}public int getVisibility(){return VISIBLE;}public void setHorizontalFadingEdgeEnabled(boolean v){}public void setFadingEdgeLength(int n){}protected void onSizeChanged(int w,int h,int ow,int oh){}public void invalidate(){}')
         files['android/content/res/Resources.java']=files['android/content/res/Resources.java'].replace('public float getDimension', 'public android.util.DisplayMetrics getDisplayMetrics(){return new android.util.DisplayMetrics();}public float getDimension')
         doubles=files['com/cbkii/ts18launcher/Doubles.java']
         a=doubles.index('class MediaSelection');b=doubles.index('class AppResolver',a)
@@ -50,10 +50,11 @@ enum Command {PREVIOUS,PLAY_PAUSE,NEXT}static boolean access=true;static boolean
 'android/util/AttributeSet.java':'package android.util;public interface AttributeSet{}',
 'android/util/DisplayMetrics.java':'package android.util;public class DisplayMetrics{public float density=1f;}',
 'android/graphics/Paint.java':'package android.graphics;public class Paint{public float measureText(String s){return s.length()*10f;}}',
-'android/animation/Animator.java':'package android.animation;public class Animator{}',
-'android/animation/AnimatorListenerAdapter.java':'package android.animation;public class AnimatorListenerAdapter{public void onAnimationEnd(Animator a){}}',
-'android/view/animation/LinearInterpolator.java':'package android.view.animation;public class LinearInterpolator{}',
-'android/animation/ValueAnimator.java':'package android.animation;public class ValueAnimator extends Animator{public interface AnimatorUpdateListener{void onAnimationUpdate(ValueAnimator a);}public static int target; public static ValueAnimator ofInt(int a,int b){target=b;return new ValueAnimator();}public Object getAnimatedValue(){return 0;}public void setInterpolator(Object o){}public void setDuration(long n){}public void addUpdateListener(AnimatorUpdateListener l){}public void addListener(AnimatorListenerAdapter a){}public void start(){}public void cancel(){}}',
+'android/animation/ValueAnimator.java':'''package android.animation;
+public class ValueAnimator {
+    public static boolean enabled=true;
+    public static boolean areAnimatorsEnabled(){return enabled;}
+}''',
 'android/content/ComponentName.java':'package android.content;public class ComponentName{public ComponentName(Context c,Class<?> k){}}',
 'android/content/Context.java':'''package android.content;public class Context {public static String MEDIA_SESSION_SERVICE="media";public static android.media.session.MediaSessionManager manager=new android.media.session.MediaSessionManager();public Context getApplicationContext(){return this;}public Object getSystemService(String s){return manager;}public android.content.res.Resources getResources(){return new android.content.res.Resources();}}''',
 'android/os/Looper.java':'''package android.os;public class Looper{static Looper main=new Looper();public static boolean onMain=true;public static Looper getMainLooper(){return main;}public static Looper myLooper(){return onMain?main:null;}}''',
@@ -101,6 +102,11 @@ static class Worker extends AbstractExecutorService {Deque<Runnable> tasks=new A
 String getString(int id,Object... values){return id+":"+values[0];}
 static Harness activity=new Harness();static ImageButton button=new ImageButton();
 static Worker worker=new Worker();static Context context=new Context();static MediaMetadataView view;static MediaListenerService.Snapshot effective;static int publications;
+static int advance(int millis){
+  int calls=0;
+  for(int i=0;i<millis;i++){SystemClock.now++;while(Handler.step())if(++calls>5000)throw new AssertionError("callback loop");}
+  return calls;
+}
 static void pump(){for(int n=0;n<1000;n++){if(Handler.step())continue;if(worker.step())continue;return;}throw new AssertionError("unbounded publication loop");}
 static android.widget.TextView primary()throws Exception{var f=MediaMetadataView.class.getDeclaredField("primary");f.setAccessible(true);return (android.widget.TextView)f.get(view);}static String title()throws Exception{return primary().text;}
 static void check(boolean b,String m){if(!b)throw new AssertionError(m);}
@@ -182,10 +188,33 @@ ProcessMediaSessionMonitor.forgetExternal(staleBrowser);pump();check(ProcessMedi
 ProcessMediaSessionMonitor.stop();pump();check(a2.callback==null,"process stop leaked registration");
 // The shaped layout, rather than a second raw string measurement, owns the endpoint.
 var marquee=new SlowMarqueeTextView(new Context());marquee.lineWidth=504.2f;
-marquee.setText("Transformed");SystemClock.now+=4999;while(Handler.step()){};
-check(android.animation.ValueAnimator.target==0,"shortened initial hold");
-SystemClock.now+=1;while(Handler.step()){};
-check(android.animation.ValueAnimator.target==105,"marquee stopped before the shaped title ended");
+marquee.setText("Transformed");advance(4999);
+check(marquee.getScrollX()==0,"shortened initial hold");
+advance(1+4375);
+check(marquee.getScrollX()==105,"marquee stopped before the shaped title ended");
+advance(4999);check(marquee.getScrollX()==105,"shortened end hold");
+advance(1);check(marquee.getScrollX()==0,"did not return to start");
+// The 3.5s minimum is important for a short overflow. Each pixel should need just one wakeup.
+marquee.lineWidth=408;marquee.setText("Short overflow");advance(5000);
+int beforeSweep=marquee.scrollCalls;
+int callbacks=advance(3500);
+System.out.println("8px sweep callbacks="+callbacks+" scrollTo="+(marquee.scrollCalls-beforeSweep));
+check(marquee.getScrollX()==8&&marquee.scrollCalls-beforeSweep==8&&callbacks==8,"redundant ticker callbacks");
+marquee.restartForItem();advance(5000+437);check(marquee.getScrollX()==0,"first pixel early");
+advance(1);check(marquee.getScrollX()==1,"first pixel missed");
+SystemClock.now+=1900;check(Handler.step()&&marquee.getScrollX()==5&&!Handler.step(),"late callback caught up in a burst");
+marquee.changeVisibility(8);check(advance(15000)==0,"hidden animation work");
+marquee.setText("Changed hidden");check(advance(5200)==0,"hidden title armed a timer");
+marquee.changeVisibility(0);advance(5000+1750);check(marquee.getScrollX()==4,"return did not restart ticker");
+marquee.setText("Replacement");advance(4999);check(marquee.getScrollX()==0,"previous item moved replacement");
+marquee.lineWidth=400;advance(1);check(advance(15000)==0,"fitting title kept a loop");
+marquee.lineWidth=50400;marquee.restartForItem();advance(5000);
+int longSweep=advance(30000);
+check(marquee.getScrollX()==50000&&longSweep<=1875,"very long title exceeded time or callback budget");
+android.animation.ValueAnimator.enabled=false;marquee.lineWidth=408;marquee.restartForItem();
+advance(5000);check(marquee.getScrollX()==8&&advance(4999)==0,"disabled animations should hold last word");
+advance(1);check(marquee.getScrollX()==0,"disabled animation lost restart");
+marquee.onDetachedFromWindow();check(advance(20000)==0,"detached restart");
 System.out.println("PASS actual observer -> Activity merge -> metadata view: automatic transition, delayed callbacks/artwork, native state, selection, ownership, timeout, recreation and reconnect");}}
 '''
         for name in ('ProcessMediaSessionMonitor','MediaItemObservation','MediaSelection','MediaCommandPolicy','MediaMetadataView','MediaMetadataPolicy','MediaTickerPolicy','MediaPlaybackPresentation','RadioFrequency','SlowMarqueeTextView','SlowMarqueePolicy','SlowMarqueeSchedule'):

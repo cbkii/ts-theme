@@ -20,6 +20,7 @@ final class MetadataFadeRow extends FrameLayout {
     private int shaderWidth = -1;
     private int shaderColor;
     private int drawnAlpha;
+    private int drawnOverflow;
 
     MetadataFadeRow(Context context, TextView text) {
         super(context);
@@ -36,12 +37,18 @@ final class MetadataFadeRow extends FrameLayout {
         });
     }
 
-    private int fadeAlpha(int scrollX) {
+    private int measureOverflow() {
         int available = text.getWidth() - text.getPaddingLeft() - text.getPaddingRight();
         if (fadeWidth <= 0 || text.getVisibility() != View.VISIBLE || available <= 0
                 || text.getLayout() == null || text.getLayout().getLineCount() == 0) return 0;
         int end = (int) Math.ceil(text.getLayout().getLineWidth(0));
-        int remaining = end - available - Math.max(0, scrollX);
+        return end - available;
+    }
+
+    // The visible mask belongs to the last drawn layout. Text and width
+    // changes redraw the row; a scroll alone needs only the previous endpoint.
+    private int fadeAlpha(int scrollX) {
+        int remaining = drawnOverflow - Math.max(0, scrollX);
         if (remaining <= 0) return 0;
         return remaining >= fadeWidth ? 255 : Math.round(255f * remaining / fadeWidth);
     }
@@ -49,6 +56,7 @@ final class MetadataFadeRow extends FrameLayout {
     @Override protected void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
         int width = getWidth();
+        drawnOverflow = measureOverflow();
         drawnAlpha = fadeAlpha(text.getScrollX());
         if (width <= 0 || drawnAlpha == 0) return;
         fade.setAlpha(drawnAlpha);

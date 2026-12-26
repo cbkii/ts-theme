@@ -26,7 +26,9 @@ final class RadioFrequency {
     }
 
     static boolean needsDirectory(String pkg, String title, String subtitle) {
-        return NAVRADIO.equals(pkg) && !containsExplicitFrequency(pkg, title)
+        return NAVRADIO.equals(pkg)
+                && ((title != null && !title.trim().isEmpty()) || (subtitle != null && !subtitle.trim().isEmpty()))
+                && !containsExplicitFrequency(pkg, title)
                 && !containsExplicitFrequency(pkg, subtitle);
     }
 

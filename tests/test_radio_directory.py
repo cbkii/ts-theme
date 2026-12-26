@@ -33,6 +33,8 @@ public static void main(String[] a)throws Exception{
  check(RadioFrequency.observed("com.tw.media","105.9 FM")==null,"music isolation");
  check(!RadioFrequency.needsDirectory(RadioFrequency.NAVRADIO,"Station","105.9 FM"),"observed frequency needs no directory/location");
  check(!RadioFrequency.needsDirectory(RadioFrequency.NAVRADIO,"105.9 FM / 106.3 FM",""),"conflict needs no directory/location");
+ check(!RadioFrequency.needsDirectory(RadioFrequency.NAVRADIO," ",""),"empty station loaded reference data");
+ check(RadioFrequency.needsDirectory(RadioFrequency.NAVRADIO,"","2CA"),"subtitle-only needs directory");
  check(RadioFrequency.needsDirectory(RadioFrequency.NAVRADIO,"2CA",""),"station-only uses fallback");
  AustralianRadioDirectory d;
  try(Reader s=new InputStreamReader(new FileInputStream(a[0]+"/au-stations.tsv"),StandardCharsets.UTF_8);

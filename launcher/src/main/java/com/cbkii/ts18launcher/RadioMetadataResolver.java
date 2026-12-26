@@ -25,9 +25,8 @@ final class RadioMetadataResolver {
     private String lastResolution = "";
     private Location location;
     private java.util.Map<String, Integer> regionRanks;
-    private int locationGeneration;
     private boolean started;
-    private int generation;
+    private volatile int generation;
 
     RadioMetadataResolver(Context context, Runnable changed) {
         this.context = context.getApplicationContext(); this.changed = changed;
@@ -37,45 +36,63 @@ final class RadioMetadataResolver {
         if (started) return;
         started = true;
         final int request = ++generation;
-        if (directory == null) LOADER.execute(() -> {
+        LOADER.execute(() -> load(request));
+    }
+
+    private void load(int request) {
+        // Check on the serial worker, where prior loads have already published.
+        // A hidden row never needs its own decompression or provider survey.
+        if (generation != request) return;
+        if (directory == null) {
             try (InputStreamReader stations = new InputStreamReader(context.getAssets().open("radio/au-stations.tsv"), StandardCharsets.UTF_8);
                  InputStreamReader borders = new InputStreamReader(new java.util.zip.GZIPInputStream(
                          context.getAssets().open("radio/au-state-rings.tsv.gz")), StandardCharsets.UTF_8)) {
                 directory = new AustralianRadioDirectory(stations, borders);
-                main.post(() -> { if (started && generation == request) updateRegions(); });
-            } catch (java.io.IOException | RuntimeException ignored) { /* fail empty */ }
+            } catch (java.io.IOException | RuntimeException ignored) { return; }
+        }
+        if (generation != request) return;
+        Location fix = cachedFix(request);
+        if (generation != request) return;
+        java.util.Map<String, Integer> ranks = directory.regionRanks(
+                fix == null ? null : fix.getLatitude(), fix == null ? null : fix.getLongitude());
+        if (generation != request) return;
+        main.post(() -> {
+            if (!started || generation != request) return;
+            location = fix;
+            regionRanks = ranks;
+            if (fix != null) {
+                long ageMs = (SystemClock.elapsedRealtimeNanos() - fix.getElapsedRealtimeNanos()) / 1000000L;
+                main.postDelayed(expireLocation, Math.max(1L, 15L * 60 * 1000 - ageMs + 1L));
+            }
+            changed.run();
         });
-        updateRegions();
-        LOADER.execute(() -> {
-            Location cached = null;
-            try {
-                if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-                    LocationManager manager = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
-                    if (manager != null) for (String provider : new String[] {
-                            LocationManager.PASSIVE_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
-                        final Location candidate;
-                        try {
-                            candidate = manager.getLastKnownLocation(provider);
-                        } catch (RuntimeException unavailableProvider) {
-                            // A missing/disabled provider must not hide another provider's fix.
-                            continue;
-                        }
-                        if (usable(candidate) && (cached == null || candidate.getElapsedRealtimeNanos() > cached.getElapsedRealtimeNanos()))
-                            cached = new Location(candidate);
-                    }
+    }
+
+    private Location cachedFix(int request) {
+        Location cached = null;
+        try {
+            if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
+                return null;
+            LocationManager manager = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
+            if (manager == null) return null;
+            for (String provider : new String[] {
+                    LocationManager.PASSIVE_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
+                if (generation != request) return null;
+                try {
+                    Location candidate = manager.getLastKnownLocation(provider);
+                    if (usable(candidate) && (cached == null || candidate.getElapsedRealtimeNanos() > cached.getElapsedRealtimeNanos()))
+                        cached = new Location(candidate);
+                } catch (RuntimeException unavailableProvider) {
+                    // A missing provider must not hide another provider's fix.
                 }
-            } catch (RuntimeException unavailable) { /* No permission/service/provider: keep reference ambiguous. */ }
-            final Location fix = cached;
-            main.post(() -> {
-                if (!started || generation != request) return;
-                location = fix; updateRegions();
-            });
-        });
+            }
+        } catch (RuntimeException unavailable) { return null; }
+        return cached;
     }
 
     void stop() {
         if (!started) return;
-        started = false; generation++; locationGeneration++;
+        started = false; generation++;
         main.removeCallbacksAndMessages(null);
         location = null; regionRanks = null;
     }
@@ -89,12 +106,12 @@ final class RadioMetadataResolver {
             return resolved("", "conflicting-observation");
         }
         AustralianRadioDirectory data = directory;
-        if (data == null) return "";
-        boolean fresh = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-                == PackageManager.PERMISSION_GRANTED && usable(location);
-        if (fresh && regionRanks == null) return "";
+        // Never flash the default region while a current cached fix is being ranked.
+        if (!started || data == null || regionRanks == null) return "";
+        boolean fresh = usable(location) && context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
         AustralianRadioDirectory.Match match = data.match(snapshot.title, snapshot.artist,
-                fresh ? regionRanks : data.regionRanks(null, null), !fresh);
+                location == null || fresh ? regionRanks : data.regionRanks(null, null), !fresh);
         return match == null ? resolved("", "unresolved") : resolved(match.station.frequency.display() + " (reference)",
                 "directory:" + match.confidence + ":" + match.station.state);
     }
@@ -118,29 +135,9 @@ final class RadioMetadataResolver {
     }
 
     private void expireLocation() {
-        location = null; regionRanks = null; locationGeneration++;
-        if (started) changed.run();
+        if (!started) return;
+        location = null;
+        regionRanks = directory.regionRanks(null, null);
+        changed.run();
     }
-
-    private void updateRegions() {
-        regionRanks = null;
-        final int ticket = ++locationGeneration;
-        final Location fix = usable(location) ? new Location(location) : null;
-        main.removeCallbacks(expireLocation);
-        if (fix != null) {
-            long ageMs = (SystemClock.elapsedRealtimeNanos() - fix.getElapsedRealtimeNanos()) / 1000000L;
-            main.postDelayed(expireLocation, Math.max(1L, 15L * 60 * 1000 - ageMs + 1L));
-        }
-        AustralianRadioDirectory data = directory;
-        if (data == null) return;
-        LOADER.execute(() -> {
-            java.util.Map<String, Integer> ranks = data.regionRanks(
-                    fix == null ? null : fix.getLatitude(), fix == null ? null : fix.getLongitude());
-            main.post(() -> {
-                if (!started || ticket != locationGeneration) return;
-                regionRanks = ranks; changed.run();
-            });
-        });
-    }
-
 }
