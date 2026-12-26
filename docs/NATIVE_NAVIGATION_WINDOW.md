@@ -45,6 +45,14 @@ The cold shell compatibility path owns a bounded `present-native` transaction. W
 
 The launcher never selects a task because it is focused, recent or frontmost. Organic Maps bootstrap transitions such as `DownloadResourcesActivity -> MwmActivity` are valid while the same package/task remains authoritative.
 
+## Hidden startup screen on N2
+
+A paused Organic Maps splash can defer the transition to the map until it is resumed. When HOME is interactive, focused and unmasked, a current startup receipt or explicit request can continue the exact stopped entry once within its recovery budget. The task broker requires a unique hidden freeform stack on display 0, the same task, user, stack and panel bounds, and the splash alias or its target at both the base and top. It rechecks the foreground and task after reading the focused window. Legacy setup, permission dialogs, settings and unknown visibility remain untouched.
+
+This operation only requests focus. It never starts an Activity, changes bounds, releases the launch claim or retries an uncertain result. The controller must still observe the map in the same task and obtain current renderer evidence. A matching renderer transition can advance the next scheduled observation. User input cancels automatic continuation. An explicit HOME intent after a cancelled wait can renew the expired observation budget without renewing a live operation.
+
+Navigation work keeps the presentation generation captured at submission, including while queued or waiting for an admission check. A newer presentation invalidates outstanding requests. For fullscreen handoff, the helper also checks the foreground task and focused window before launch, mode change or focus. A fullscreen map already in front skips the focus command and still requires geometry and input checks.
+
 ## Exact Android-10 parsing
 
 The helper follows the real hierarchy:

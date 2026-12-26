@@ -866,14 +866,26 @@ EOF_WINDOW
   [ -n "$DRAWN" ] || DRAWN=unknown
 }
 
+# A rail tap can wait behind another operation. Verify the selected task and
+# focused window again. A permission dialog can cover a still-resumed Activity.
+require_fullscreen_foreground() {
+  require_home_presentation "$1"
+  if [ "$presentation_foreground" = "$home_identity_task" ]; then
+    require_startup_window_focus com.cbkii.ts18launcher/com.cbkii.ts18launcher.LauncherActivity
+  else
+    require_startup_window_focus "$TASK_COMPONENT"
+  fi
+}
+
 move_task_fullscreen() {
   pkg="$1"
   task="$2"
   require_task "$pkg" "$task" 1
   wanted_task="$TASK_ID"
   component="$TASK_COMPONENT"
+  [ "$component" != unknown ] || fail COMPONENT_UNKNOWN
+  require_fullscreen_foreground "$wanted_task"
   if [ "$WINDOWING_MODE" != 1 ]; then
-    [ "$component" != unknown ] || fail COMPONENT_UNKNOWN
     PHASE=fullscreen-mode
     run_bridge mode "$pkg" "$wanted_task" 1 1 >"$LAUNCH_OUTPUT" 2>/dev/null
     mode_exit=$?
@@ -891,7 +903,7 @@ move_task_fullscreen() {
       if [ "$TASK_COMPONENT" != "$component" ] || [ "$WINDOWING_MODE" != 5 ] || [ "$DISPLAY_ID" != 0 ]; then
         fail FULLSCREEN_POLICY_BLOCKED
       fi
-      require_home_presentation "$wanted_task"
+      require_fullscreen_foreground "$wanted_task"
       bounded am start --user "$ANDROID_USER" --display 0 --windowingMode 1 --task "$wanted_task" \
         -f 0x20000000 -n "$component" >"$LAUNCH_OUTPUT" 2>&1 || fail FULLSCREEN_FAILED
     elif grep -q -E 'LEGITIMATE_FOREIGN_ACTIVITY|TASK_STACK_NOT_EXCLUSIVE|MODE_NOT_VERIFIED|TOP_ACTIVITY_UNOBSERVED' "$LAUNCH_OUTPUT"; then
@@ -899,7 +911,7 @@ move_task_fullscreen() {
     else
       fail FULLSCREEN_MODE_UNCONFIRMED
     fi
-  else
+  elif [ "$presentation_foreground" != "$wanted_task" ]; then
     PHASE=focus
     bounded am task focus "$wanted_task" >"$LAUNCH_OUTPUT" 2>&1 || fail FOCUS_FAILED
   fi
@@ -1029,6 +1041,10 @@ require_startup_window_focus() {
     }}
   ' "$WINDOWS" "$window_owners")
   [ -n "$focus_component" ] || { log_event 'focus reason=MASK_OWNER_MISMATCH'; fail STARTUP_FOCUS_UNKNOWN; }
+  # The InCar launcher alias and its target name the same Activity. Do not
+  # treat a resource chooser or other in-app screen as that entry.
+  if [ "$focus_expected" = app.organicmaps.incar/app.organicmaps.DownloadResourcesActivity ] &&
+     [ "$focus_component" = app.organicmaps.incar/app.organicmaps.SplashActivity ]; then return 0; fi
   [ "$focus_component" = "$focus_expected" ] || { log_event 'focus reason=FOREIGN_FOCUS'; fail STARTUP_FOCUS_CHANGED; }
 }
 
@@ -1291,6 +1307,8 @@ case "$action" in
         else
           PHASE=launch
           native_launch_supported || fail FULLSCREEN_LAUNCH_UNSUPPORTED
+          # The automatic policy already verifies HOME focus inside its claim.
+          if [ "$COLD_POLICY" = manual ]; then require_fullscreen_foreground 0; fi
           claim_cold_launch
           journal_launch dispatching
           check_automatic_dispatch

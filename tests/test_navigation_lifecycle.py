@@ -41,7 +41,11 @@ elif cmd == 'dumpsys':
         if s.get('duplicate_input'): print(row)
         sys.exit(1 if s.get('truncated_input') else 0)
     if a[0] == 'window':
-        focus_component = ('app.organicmaps.incar/app.organicmaps.MwmActivity' if s['focus'] == 42 else 'com.cbkii.ts18launcher/.HomeAlias')
+        focus_component = 'com.cbkii.ts18launcher/.HomeAlias'
+        if s['focus'] == 42:
+            focus_component = s.get('history_top', s.get('nav_component', 'app.organicmaps.MwmActivity'))
+            if '/' not in focus_component: focus_component = 'app.organicmaps.incar/' + focus_component
+        if s.get('focus_component'): focus_component = s['focus_component']
         print('mCurrentFocus=Window{fake u0 ' + focus_component + '}')
         print('  Window #0 Window{fake u0 app.organicmaps.incar/app.organicmaps.MwmActivity' + ('Other' if s.get('decoy_window') else '') + '}:')
         print('    mDisplayId=0 stackId=4')
@@ -524,6 +528,39 @@ class NavigationLifecycleTest(unittest.TestCase):
         self.assertIn('LAUNCH_PENDING', result.stdout)
         self.assertEqual(0, state['start_dispatches'])
         self.assertEqual([self.RUN2_CLAIM], state['claim_states'])
+
+    def test_fullscreen_requires_home_or_same_map_foreground_before_dispatch(self):
+        dialog = 'com.android.permissioncontroller/.GrantPermissionsActivity'
+        for overrides in (dict(focus=99), dict(focus=7, top_focus=99), dict(focus=7, focus_component=dialog),
+                          dict(focus=42, focus_component=dialog)):
+            for mode in (1, 5, 0):
+                if mode == 0 and overrides['focus'] == 42:
+                    continue
+                with self.subTest(mode=mode, **overrides):
+                    result, state = self.run_helper(self.FULLSCREEN, bridge_available=True,
+                        mode=mode or 1, nav_alive=mode!=0, method='N2', **overrides)
+                    self.assertEqual([], state['commands'], result.stdout)
+                    self.assertEqual(0, state['start_dispatches'])
+                    self.assertEqual(0, state['claims_remaining'])
+                    self.assertRegex(result.stdout, 'FAIL code=(FOREGROUND_CHANGED|STARTUP_FOCUS_CHANGED)')
+
+    def test_fullscreen_accepts_only_the_real_splash_for_the_entry_alias(self):
+        for active, expected in (('SplashActivity', True), ('DownloadResourcesLegacyActivity', False)):
+            with self.subTest(active=active):
+                result, state = self.run_helper(self.FULLSCREEN, bridge_available=True, mode=1, focus=42,
+                    nav_component='app.organicmaps.DownloadResourcesActivity',
+                    focus_component='app.organicmaps.incar/app.organicmaps.' + active)
+                self.assertEqual(expected, result.returncode == 0, result.stdout)
+                self.assertEqual(0, state['start_dispatches'])
+                if not expected:
+                    self.assertEqual([], state['commands'])
+
+    def test_already_focused_fullscreen_skips_redundant_focus(self):
+        result, state = self.run_helper(self.FULLSCREEN, bridge_available=True,
+            mode=1, focus=42, bounds=[0,0,1280,720])
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertNotIn(['task', 'focus', '42'], state['commands'])
+        self.assertEqual(0, state['start_dispatches'])
 
     def test_fullscreen_clears_compact_override_bounds(self):
         result, state = self.run_helper(['fullscreen','0','app.organicmaps.incar','42'], bridge_available=True)
