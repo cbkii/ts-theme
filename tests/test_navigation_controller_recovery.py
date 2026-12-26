@@ -334,6 +334,15 @@ public static void main(String[] args)throws Exception{
  check(adopted.getInt(c)==42,"yielded admission lost its accepted task identity");
  RawFreeformTaskBackend.delayed=false;c.onHomeStopped();c.onHomeVisible();android.view.View.drain();
  check(RawFreeformTaskBackend.presents==1&&c.startupNavigationReady(),"yielded N2 did not reuse the same task");c.destroy();
+ // A user can open the drawer long after automatic N2 yielded its admitted task.
+ RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.delayed=true;p=new NativeNavigationPanel();c=start(p);
+ c.cancelAutomaticColdStart();RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());
+ android.os.SystemClock.now+=150000;
+ int[] lateDrawer={0};c.openLauncherOverlay(()->lateDrawer[0]++);android.view.View.drain();
+ check(lateDrawer[0]==1&&RawFreeformTaskBackend.suspends==1&&p.error.isEmpty(),
+       "old bootstrap deadline blocked drawer parking: "+p.error);
+ check(RawFreeformTaskBackend.presents==1&&RawFreeformTaskBackend.fullscreens==0&&"deny".equals(RawFreeformTaskBackend.coldPolicy),
+       "drawer renewed automatic launch authority");c.destroy();
  // Manual authority expires with its explicit dispatch, including successful warm fullscreen.
  RawFreeformTaskBackend.reset();RawFreeformTaskBackend.fullscreenCode="SUCCESS";p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
  c.openFullscreen(null);CompactStartupClient.next=new CompactStartupClient.Snapshot(true,false,true,42);CompactStartupClient.deliver();

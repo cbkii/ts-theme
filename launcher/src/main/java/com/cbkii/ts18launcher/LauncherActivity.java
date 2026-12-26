@@ -635,10 +635,23 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
             MediaListenerService.Command command, int generation, long deadline) {
         return StartupReadinessCoordinator.get(this).prepareInteractively(this, packageName, deadline, ready -> {
             if (isFinishing() || isDestroyed() || generation != mediaStatusGeneration) return;
-            if (ready && android.os.SystemClock.elapsedRealtime() < deadline)
+            if (ready && android.os.SystemClock.elapsedRealtime() < deadline) {
                 dispatchSourceCommand(key, label, packageName, command, generation, deadline, true);
-            else settleSourceCommandFailure(key, label, packageName, command, generation,
-                    label + " could not become ready · check setup permissions");
+                return;
+            }
+            // The source can begin playing during staging even if the final HOME
+            // focus sample fails. Reflect current playback without granting another
+            // transport, handover or focus operation on an unconfirmed transaction.
+            MediaSourceState current = mediaFacade().state(key);
+            if (mediaFacade().engine(key) == MediaEngine.DIRECT && current.playing()
+                    && packageName.equals(current.packageName) && current.sessionIdentity != null) {
+                mediaStatusActive = false;
+                MediaEventTrace.record("readiness", "playing-after-unconfirmed-setup", packageName);
+                updateLabels();
+                return;
+            }
+            settleSourceCommandFailure(key, label, packageName, command, generation,
+                    label + " readiness could not be confirmed");
         });
     }
 

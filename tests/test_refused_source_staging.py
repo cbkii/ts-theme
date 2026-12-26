@@ -15,11 +15,13 @@ class RefusedSourceStagingTest(unittest.TestCase):
         source = (ROOT / "launcher/src/main/java/com/cbkii/ts18launcher/LauncherActivity.java").read_text()
         methods = '\n'.join(method(source, sig) for sig in (
             'private void radioCommand(', 'private void musicCommand(',
-            'private void runSourceCommand(', 'private void settleSourceCommandFailure('))
+            'private boolean prepareSourceForCommand(', 'private void runSourceCommand(', 'private void settleSourceCommandFailure('))
         selection = (ROOT / 'launcher/src/main/java/com/cbkii/ts18launcher/MediaSelection.java').read_text()
         code = selection.split('package com.cbkii.ts18launcher;')[1] + '''
 enum MediaSourceKey {MUSIC,RADIO} enum MediaEngine {DIRECT,LEGACY}
-class MediaSourceState {enum Availability {LIVE,CONNECTION_FAILED} Availability availability=Availability.CONNECTION_FAILED;}
+class MediaSourceState {enum Availability {LIVE,CONNECTION_FAILED} Availability availability=Availability.CONNECTION_FAILED;
+String packageName="radio.package";Object sessionIdentity=new Object();boolean active;
+boolean playing(){return availability==Availability.LIVE&&active;}}
 class MediaListenerService {enum Command {PLAY_PAUSE,NEXT}}
 class Snapshot {boolean playing;}
 class LauncherPrefs {static String KEY_RADIO="radio", KEY_MUSIC="music"; static void rememberMusic(Object o,String p){}}
@@ -28,6 +30,9 @@ class MediaEventTrace {static void record(String a,String b,String c){}}
 class Facade {boolean legacyOwnsHandover(MediaSourceKey key){return false;}MediaEngine selected=MediaEngine.DIRECT;MediaSourceState value=new MediaSourceState();MediaEngine engine(MediaSourceKey k){return selected;}MediaSourceState state(MediaSourceKey k){return value;}}
 class AppResolver {static String labelFor(Object c,String p,String l){return l;}}
 class StartupReadinessCoordinator {static StartupReadinessCoordinator get(Object o){return new StartupReadinessCoordinator();}void onExplicitSource(String p){}
+boolean prepareInteractively(Harness h,String pkg,long d,java.util.function.Consumer<Boolean> callback){
+ h.staging++;h.until=d;h.completion=callback;return h.admitted;
+}
 void noteUserInteraction(String name){android.os.SystemClock.now+=70;}}
 class Metadata {void setMetadata(String a,String b){}}
 public class Harness {
@@ -52,7 +57,8 @@ void tap(MediaSourceKey key,MediaListenerService.Command command){
  if(key==MediaSourceKey.RADIO)radioCommand(command);else musicCommand(command);
 }
 int staging,dispatches;long until;boolean admitted=true;
-boolean prepareSourceForCommand(MediaSourceKey k,String l,String p,MediaListenerService.Command c,int g,long d){staging++;until=d;return admitted;}
+java.util.function.Consumer<Boolean> completion;
+boolean isFinishing(){return false;}boolean isDestroyed(){return false;}
 void dispatchSourceCommand(MediaSourceKey k,String l,String p,MediaListenerService.Command c,int g,long d,boolean staged){dispatches++;until=d;}
 ''' + methods + '''
 static void check(boolean value,String why){if(!value)throw new AssertionError(why);}
@@ -67,6 +73,23 @@ h.settleSourceCommandFailure(key,"source","configured",MediaListenerService.Comm
 check(h.rendered.equals(radio?MediaSelection.MUSIC:MediaSelection.RADIO),
       "wrong source rendered until the delayed failure cleanup");
 check(h.until==1000+TAP_BUDGET_MS,"staging reset the original tap deadline");
+}
+// The radio can start itself before a post-restore focus probe becomes inconclusive.
+for(String outcome:new String[]{"playing","unavailable","foreign","no-token","paused","stale","ready"}){
+ Harness x=new Harness();x.tap(MediaSourceKey.RADIO,MediaListenerService.Command.PLAY_PAUSE);
+ MediaSourceState current=x.facade.value;
+ if(!outcome.equals("unavailable"))current.availability=MediaSourceState.Availability.LIVE;
+ current.active=!outcome.equals("paused");
+ if(outcome.equals("foreign"))current.packageName="other";
+ if(outcome.equals("no-token"))current.sessionIdentity=null;
+ if(outcome.equals("stale"))x.mediaStatusGeneration++;
+ x.completion.accept(outcome.equals("ready"));
+ if(outcome.equals("playing")){
+  check(x.pending==null&&!x.mediaStatusActive&&x.directFailureKey==null,
+        "already-playing session was reported as a permission failure");
+ }else if(outcome.equals("stale"))check(x.mediaStatusActive&&x.pending==null,"old callback changed current UI");
+ else if(!outcome.equals("ready"))check(x.directFailureKey==MediaSourceKey.RADIO,"unverified source accepted: "+outcome);
+ check(x.dispatches==(outcome.equals("ready")?1:0),"unexpected transport after "+outcome);
 }
 Harness live=new Harness();live.facade.value.availability=MediaSourceState.Availability.LIVE;
 live.tap(MediaSourceKey.RADIO,MediaListenerService.Command.PLAY_PAUSE);

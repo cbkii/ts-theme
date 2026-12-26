@@ -43,6 +43,8 @@ final class NavigationWindowController {
     private boolean internalHomeStop;
     private boolean normalBootstrapInFlight;
     private Runnable operationTimeout;
+    private long taskMaintenanceDeadline;
+    private static final long TASK_MAINTENANCE_MS = 12000L;
     private int externalLaunchGeneration;
     private String testingProfile = "";
     private Location pendingFullscreenLocation;
@@ -469,7 +471,7 @@ final class NavigationWindowController {
             drainPendingWork();
             return;
         }
-        int operation = beginOperation();
+        int operation = beginOperation(true);
         if (operation == 0) { pendingDeparture = true; return; }
         backend.backgroundFullscreen(pkg, task, activity.getPackageName(), activity.getTaskId(),
                 externalOnly, result -> {
@@ -966,7 +968,10 @@ final class NavigationWindowController {
     private void suspendForLauncherSurface(String reason) {
         if (state == State.DESTROYED) return; if (activeOperationId != 0) { pendingSuspendReason = reason; return; }
         if (!hasManagedNativeTask()) { state = State.SUSPENDED; Log.i(TAG, "suspend " + reason + " without managed task"); overlayGate.onSettled(); return; }
-        ensureNativeBackend(); if (backend == null) return; final String pkg = activePackage; final int task = activeTaskId; int operation = beginOperation(); if (operation == 0) return; state = State.SUSPENDING;
+        ensureNativeBackend(); if (backend == null) return; final String pkg = activePackage; final int task = activeTaskId;
+        int operation = beginOperation(true);
+        if (operation == 0) return;
+        state = State.SUSPENDING;
         backend.suspend(pkg, task, activity.getPackageName(), activity.getTaskId(), result -> {
             if (!finishOperation(operation, result, pkg)) return; if (!result.success) Log.w(TAG, "suspend helper failure: " + result.raw);
             if ("TASK_NOT_FOUND".equals(result.code)) activeTaskId = -1;
@@ -1121,12 +1126,17 @@ final class NavigationWindowController {
         updateColdPolicy();
     }
 
-    private int beginOperation() {
+    private int beginOperation() { return beginOperation(false); }
+
+    // Drawer parking and background departure target a known task. They can happen
+    // minutes after startup yielded. Neither spends nor renews cold launch consent.
+    private int beginOperation(boolean taskMaintenance) {
         if (activeOperationId != 0 || state == State.DESTROYED) { pendingReconcile = true; return 0; }
         long now = SystemClock.elapsedRealtime();
-        long deadline = recovery.deadline(now);
+        long deadline = taskMaintenance ? now + TASK_MAINTENANCE_MS : recovery.deadline(now);
         if (pendingExplicitRequest != 0) deadline = Math.min(deadline, explicitRequestDeadline);
         if (now >= deadline) { latchFailure(selectedPackage(), configuredMode, "ACTION_TIMEOUT"); return 0; }
+        taskMaintenanceDeadline = taskMaintenance ? deadline : 0L;
         activeOperationId = ++nextTransactionId;
         operationPresentationEpoch = presentationEpoch;
         final int operation = activeOperationId;
@@ -1177,7 +1187,8 @@ final class NavigationWindowController {
                 return false;
             }
         }
-        if (recovery.expired(SystemClock.elapsedRealtime())) {
+        long completedAt = SystemClock.elapsedRealtime();
+        if (taskMaintenanceDeadline != 0L ? completedAt >= taskMaintenanceDeadline : recovery.expired(completedAt)) {
             latchFailure(selectedPackage(), configuredMode, "ACTION_TIMEOUT"); drainPendingWork(); return false;
         }
         // A queued explicit action supersedes this result, including a success from the old goal.
