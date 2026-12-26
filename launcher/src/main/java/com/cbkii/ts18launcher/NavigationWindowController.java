@@ -94,6 +94,7 @@ final class NavigationWindowController {
     private boolean startupConsentObserved;
     private int pendingHomeReturn;
     private NavigationHelperResult pendingPeerResult;
+    private Runnable peerCheck;
     private NavigationWindowBounds pendingPeerBounds;
     private long pendingPeerEpoch;
     private CompactStartupClient.Snapshot beforePeerMutation;
@@ -105,7 +106,7 @@ final class NavigationWindowController {
 
     private void desire(Presentation presentation) {
         desiredPresentation = presentation;
-        pendingPeerResult = null;
+        cancelPeerWait();
         clearPeerMutation();
         presentationEpoch = NEXT_PRESENTATION.incrementAndGet();
         if (backend != null) backend.setPresentationEpoch(presentationEpoch);
@@ -343,7 +344,7 @@ final class NavigationWindowController {
                     && peerSurfaceMatches(pendingPeerResult.taskId, pendingPeerBounds)) {
                 NavigationHelperResult verified = pendingPeerResult;
                 NavigationWindowBounds target = pendingPeerBounds;
-                pendingPeerResult = null;
+                cancelPeerWait();
                 markWindowed(verified, activePackage, target);
             }
             reportStartupReadiness("renderer-or-task-evidence-lost");
@@ -427,6 +428,13 @@ final class NavigationWindowController {
         pendingSuspendReason = ""; // A hidden drawer must not park a task by focusing HOME.
         homeStopped = true; internalHomeStop = startupPresentationLease != null || normalBootstrapInFlight;
         externalLaunchGeneration++;
+        // A verified resize can still be waiting on a renderer frame. Once another
+        // app covers HOME the task may be stopped, so that frame cannot restore it.
+        // Retain the exact task for guarded warm resume, never replay a cold launch.
+        if (!internalHomeStop && pendingPeerResult != null) {
+            cancelPeerWait();
+            clearPeerMutation();
+        }
         // Nothing outstanding needs Maps' evidence while HOME is hidden; its own notifications
         // still arrive. onHomeVisible's watch() resumes polling (TS18 capture: ~25 reads while
         // another app was in front).
@@ -568,7 +576,7 @@ final class NavigationWindowController {
         return openFullscreenNow(selectedPackage(), pendingFullscreenLocation);
     }
 
-    void destroy() { clearExplicitAdmission(); compactStartup.close(); cancelActiveOperation(); cancelRecovery(); overlayGate.cancel(); finishPresentationCallback(false); authorityGeneration++; activeOperationId = 0; state = State.DESTROYED; destroyBackendInstance(); }
+    void destroy() { cancelPeerWait(); clearExplicitAdmission(); compactStartup.close(); cancelActiveOperation(); cancelRecovery(); overlayGate.cancel(); finishPresentationCallback(false); authorityGeneration++; activeOperationId = 0; state = State.DESTROYED; destroyBackendInstance(); }
 
     void whenHomePresented(java.util.function.Consumer<Boolean> callback) {
         if (callback == null) return;
@@ -927,6 +935,13 @@ final class NavigationWindowController {
 
     private void completeCompactPresentation(NavigationHelperResult result, String pkg,
             NavigationWindowBounds target) {
+        // A warm resume can finish after onStop. Keep its identity, but its frame
+        // cannot certify the next HOME presentation. An N2 bootstrap can cover HOME.
+        if (homeStopped && !internalHomeStop) {
+            clearPeerMutation();
+            needsValidation = true; needsPresentation = true;
+            return;
+        }
         // A peer frame can outlive its visible window. Unknown WM evidence still
         // permits peer verification, but an explicit negative must be rechecked.
         if (result.windowVisible == 0 || result.windowDrawn == 0) {
@@ -940,6 +955,7 @@ final class NavigationWindowController {
 
     private void awaitPeerSurface(NavigationHelperResult result, String pkg, NavigationWindowBounds target) {
         if (peerSurfaceMatches(result.taskId, target)) { markWindowed(result, pkg, target); return; }
+        cancelPeerWait();
         pendingPeerResult = result; pendingPeerBounds = target; pendingPeerEpoch = presentationEpoch;
         long now = SystemClock.elapsedRealtime();
         long until = recovery.deadline(now);
@@ -950,13 +966,22 @@ final class NavigationWindowController {
         observePeerUntil(result, pkg, until, 0);
     }
 
+    private void cancelPeerWait() {
+        if (peerCheck != null) activity.getWindow().getDecorView().removeCallbacks(peerCheck);
+        peerCheck = null;
+        pendingPeerResult = null;
+        pendingPeerBounds = null;
+    }
+
     private void observePeerUntil(NavigationHelperResult result, String pkg, long until, int checks) {
+        if (pendingPeerResult != result || pendingPeerEpoch != presentationEpoch) return;
         long now = SystemClock.elapsedRealtime();
         long delay = checks < 3 ? Math.min(until - now, 2500L << checks) : until - now;
-        activity.getWindow().getDecorView().postDelayed(() -> {
+        peerCheck = () -> {
+            peerCheck = null;
             if (pendingPeerResult != result || pendingPeerEpoch != presentationEpoch || state == State.DESTROYED) return;
             if (SystemClock.elapsedRealtime() >= until) {
-                pendingPeerResult = null;
+                cancelPeerWait();
                 needsPresentation = false;
                 latchFailure(pkg, configuredMode, "PRESENTATION_UNCONFIRMED");
                 drainPendingWork();
@@ -965,7 +990,8 @@ final class NavigationWindowController {
             // Peer evidence only; never repeat a verified resize for a missing frame.
             compactStartup.refresh();
             observePeerUntil(result, pkg, until, checks + 1);
-        }, Math.max(1L, delay));
+        };
+        activity.getWindow().getDecorView().postDelayed(peerCheck, Math.max(1L, delay));
     }
 
     private void transitionManagedTask(String nextMode, String nextPackage) {

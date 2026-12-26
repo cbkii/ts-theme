@@ -116,7 +116,7 @@ if(alwaysMiss||presents==1){
  else cb.onResult(NavigationHelperResult.failure(first,""));
 }else cb.onResult(good());}
 public void verify(String p,NavigationWindowBounds b,int t,Callback cb){verifies++;if(verifyHidden){cb.onResult(NavigationHelperResult.parse(good().raw.replace("visible=1 drawn=1","visible=0 drawn=unknown")));return;}cb.onResult(bootstrapMode?NavigationHelperResult.withCode(good(),"WINDOWING_MODE_MISMATCH",""):peerVerify?NavigationHelperResult.parse(good().raw.replace("visible=1 drawn=1","visible=unknown drawn=unknown method=N2 phase=task-observation")):good());}
-public void resume(String p,NavigationWindowBounds b,int t,String h,int ht,Callback cb){resumes++;if(resumeUserActivity){cb.onResult(NavigationHelperResult.failure("USER_ACTIVITY",""));return;}
+public void resume(String p,NavigationWindowBounds b,int t,String h,int ht,Callback cb){resumes++;if(delayed){held=cb;return;}if(resumeUserActivity){cb.onResult(NavigationHelperResult.failure("USER_ACTIVITY",""));return;}
 if(verifyHidden&&"INVISIBLE".equals(first)){cb.onResult(NavigationHelperResult.parse(good().raw.replace("visible=1","visible=0")));return;}
 if(resumeMiss){resumeMiss=false;cb.onResult(NavigationHelperResult.failure("FOREGROUND_CHANGED",""));}else cb.onResult(peerResume?NavigationHelperResult.parse(good().raw.replace("visible=1 drawn=1","visible=unknown drawn=unknown phase=peer-surface")):good());}
 public void status(String p,int t,Callback cb){statuses++;if(holdStatus){heldStatus=cb;return;}if(presents==0){cb.onResult(NavigationHelperResult.failure("TASK_NOT_FOUND",""));return;}if(statusAbsentOnce){statusAbsentOnce=false;cb.onResult(NavigationHelperResult.failure("TASK_NOT_FOUND",""));return;}android.os.SystemClock.now=Math.min(deadline,android.os.SystemClock.now+workMs);if(statusTop!=null&&!alwaysMiss&&!bootstrapMode){cb.onResult(NavigationHelperResult.parse(good().raw.replace("app.organicmaps.incar/app.organicmaps.MwmActivity",statusTop)));return;}cb.onResult(alwaysMiss?NavigationHelperResult.failure(first,""):bootstrapMode?NavigationHelperResult.parse(good().raw.replace("windowingMode=5","windowingMode=1").replace("bounds=0,100,1100,700","bounds=0,0,0,0")):good());}
@@ -430,6 +430,32 @@ public static void main(String[] args)throws Exception{
  check(!c.startupNavigationReady(),"typed task result invented renderer readiness");
  CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();android.view.View.drain();
  check(c.startupNavigationReady()&&RawFreeformTaskBackend.resumes==priorResumes+1,"current peer surface did not complete typed resume");c.destroy();
+ // A stopped peer cannot publish the missing frame until HOME restores its task.
+ RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
+ c.onHomeStopped();RawFreeformTaskBackend.peerResume=true;
+ CompactStartupClient.next=new CompactStartupClient.Snapshot(true,true,false,42);CompactStartupClient.deliver();
+ c.onHomeVisible(true);int pendingResume=RawFreeformTaskBackend.resumes;
+ check(!c.startupNavigationReady(),"renderer absent on first return");
+ c.onHomeVisible();check(RawFreeformTaskBackend.resumes==pendingResume,"duplicate layout repeated task work");
+ c.onHomeStopped();
+ check(android.view.View.jobs.isEmpty(),"stopped HOME retained renderer timer");
+ CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();
+ check(!c.startupNavigationReady(),"late peer frame certified a hidden map");
+ CompactStartupClient.next=new CompactStartupClient.Snapshot(true,true,false,42);CompactStartupClient.deliver();
+ c.onHomeVisible(true);
+ check(RawFreeformTaskBackend.resumes==pendingResume+1,"stale frame wait prevented real HOME return");
+ CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();android.view.View.drain();
+ check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==1,"fresh warm HOME did not recover");c.destroy();
+ // A late reply must not create a new frame wait after stop either.
+ RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
+ c.onHomeStopped();RawFreeformTaskBackend.delayed=true;
+ CompactStartupClient.next=new CompactStartupClient.Snapshot(true,true,false,42);CompactStartupClient.deliver();
+ c.onHomeVisible(true);pendingResume=RawFreeformTaskBackend.resumes;c.onHomeStopped();
+ RawFreeformTaskBackend.delayed=false;RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());
+ c.onHomeVisible(true);
+ check(RawFreeformTaskBackend.resumes==pendingResume+1,"late warm callback recreated hidden frame wait");
+ CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();android.view.View.drain();
+ check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==1,"late response replayed cold start");c.destroy();
  // HOME arriving during accepted fullscreen work supersedes its late result.
  RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
  RawFreeformTaskBackend.fullscreenCode="SUCCESS";RawFreeformTaskBackend.holdFullscreen=true;c.openFullscreen(null);

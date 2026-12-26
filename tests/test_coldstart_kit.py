@@ -260,11 +260,17 @@ kill -KILL "-$lead" 2>/dev/null || exit 6
         self.assertFalse((self.root / 'Download').exists())
 
     def test_accelerated_full_collector_deadline_and_early_probe_suppression(self):
-        copy = self.boot.read_text().replace('480000', '5500').replace('HARD_END - 12000', 'HARD_END - 1500')
+        # Keep four seconds of collection and the 6.5 s elapsed-time assertion.
+        # The guard rounds down to seconds and sends TERM one second early.
+        # Allow the host process shims to reap all seven workers and seal the
+        # hashes without racing the guard at the end of the work interval.
+        hard_ms = 7500
+        copy = self.boot.read_text().replace('480000', str(hard_ms)).replace(
+            'HARD_END - 12000', f'HARD_END - {hard_ms - 4000}')
         self.boot.write_text(copy)
         now = int(float(Path('/proc/uptime').read_text().split()[0]) * 1000)
         begin = time.monotonic()
-        p = subprocess.Popen(['/bin/bash', str(self.boot), '--collect', str(now), str(now + 5500), 'manual'],
+        p = subprocess.Popen(['/bin/bash', str(self.boot), '--collect', str(now), str(now + hard_ms), 'manual'],
                              start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         p.communicate(timeout=8)
         self.assertLess(time.monotonic() - begin, 6.5)
@@ -277,6 +283,8 @@ kill -KILL "-$lead" 2>/dev/null || exit 6
                         + ' files=' + ','.join(sorted(q.name for q in runs[0].iterdir()))
                         + ' blocked=' + ' | '.join(line for line in (runs[0] / 'events.tsv').read_text().splitlines()
                                                     if 'BLOCKED' in line or 'SKIP' in line))
+        self.assertIn('capture_stop reason=deadline', (runs[0] / 'events.tsv').read_text())
+        subprocess.run(['sha256sum', '--check', '--quiet', 'SHA256SUMS'], cwd=runs[0], check=True)
         self.assertFalse(list((runs[0] / 'probes').glob('*-activities')))
         self.assertFalse((self.base / 'active').exists())
 
