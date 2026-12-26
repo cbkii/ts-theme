@@ -26,7 +26,6 @@ class MediaAuthorityRuntimeTest(unittest.TestCase):
         snapshot=method(listener,'public static final class Snapshot')
         helpers='\n'.join(method(listener,x) for x in ('private static String normalise(', 'private static boolean usesPauseAction(', 'static String radioDetails(', 'static String meaningfulRadioTitle(', 'private static boolean isRadioPlaceholder('))
         doubles=doubles[:a]+doubles[b:]
-        doubles=doubles.replace('class SlowMarqueeTextView extends android.widget.TextView{SlowMarqueeTextView(android.content.Context c){super(c);}void restartForItem(){}}','')
         doubles=doubles[:doubles.index('class LauncherPrefs')]+'''class LauncherPrefs {
 static String KEY_MUSIC="music",MEDIA_MODE_PREFER_MUSIC="dedicated",mode="auto",remembered="A",configured="A";
 static String lastMusicPackage(android.content.Context c){return remembered;}static String packageFor(android.content.Context c,String k){return configured;}

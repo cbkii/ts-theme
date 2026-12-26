@@ -30,18 +30,22 @@ android.content.Context c;public LinearLayout(android.content.Context c){this.c=
 public android.content.Context getContext(){return c;}public void setOrientation(int o){}public void setGravity(int g){}
 public void setPadding(int a,int b,int c,int d){}public void addView(android.view.View v,LayoutParams l){}
 public static class LayoutParams{public static int MATCH_PARENT=-1;public LayoutParams(int a,int b,float f){}}}''',
+            "com/cbkii/ts18launcher/SlowMarqueeTextView.java": """package com.cbkii.ts18launcher;
+class SlowMarqueeTextView extends android.widget.TextView{SlowMarqueeTextView(android.content.Context c){super(c);}static int schedules;
+public void setText(String s){if(!s.equals(text))schedules++;super.setText(s);}
+void restartForItem(){schedules++;}}
+""",
             "com/cbkii/ts18launcher/Doubles.java": '''package com.cbkii.ts18launcher;
-class MetadataFadeRow extends android.view.View {MetadataFadeRow(android.content.Context c,android.widget.TextView t){}}
+class MetadataFadeRow extends android.view.View {static int redraws;public void invalidate(){redraws++;}MetadataFadeRow(android.content.Context c,android.widget.TextView t){}}
 class RadioMetadataResolver {
 static boolean started;static int reads;
 RadioMetadataResolver(android.content.Context c,Runnable r){}void start(){started=true;}void stop(){started=false;}
 String frequency(MediaListenerService.Snapshot s){reads++;return "";}}
-class SlowMarqueeTextView extends android.widget.TextView{SlowMarqueeTextView(android.content.Context c){super(c);}void restartForItem(){}}
 class R{static class dimen{static int ui_metadata_padding_horizontal,driver_gap,ui_metadata_text,ui_metadata_secondary_text;}static class color{static int ui_text,ui_text_secondary;}}
 class AutomotiveUi{static int dimen(android.content.Context c,int n){return 1;}static int color(android.content.Context c,int n){return 1;}}
 class MediaSelection{static String MUSIC="music",RADIO="radio";}
 class MediaListenerService {interface Observer {void onMediaStateChanged(Snapshot m,Snapshot r);}static void addObserver(Observer o){}static void removeObserver(Observer o){}
-static class Snapshot {String trackIdentity(){return packageName+":"+title;}String packageName,title,artist;Snapshot(String p,String t,String a){packageName=p;title=t;artist=a;}Snapshot(String p,String t,String a,boolean playing){this(p,t,a);}}}
+static class Snapshot {int queueId;String trackIdentity(){return packageName+":"+title+":"+queueId;}String packageName,title,artist;Snapshot(String p,String t,String a){packageName=p;title=t;artist=a;}Snapshot(String p,String t,String a,boolean playing){this(p,t,a);}}}
 class AppResolver{static String labelFor(android.content.Context c,String p,String f){return p.equals("com.tw.media")?"Auxio":"NavRadio+";}}
 class RadioProvider{static String resolvePackage(android.content.Context c){return "com.navimods.radio";}}
 class LauncherPrefs {static String lastSource(android.content.Context c){return "music";}static String KEY_MUSIC="music";static String lastMusicPackage(android.content.Context c){return "com.tw.media";}
@@ -55,6 +59,19 @@ v.setSnapshot(s,source);}
 public static void main(String[] a)throws Exception{
 MediaMetadataView v=new MediaMetadataView(new android.content.Context());
 feed(v,new MediaListenerService.Snapshot("com.tw.media","Track","Artist"),"music");check(primary(v).equals("Track"));
+int before=SlowMarqueeTextView.schedules;
+int masks=MetadataFadeRow.redraws;
+var next=new MediaListenerService.Snapshot("com.tw.media","Next","Another");
+feed(v,next,"music");
+if(SlowMarqueeTextView.schedules!=before+1)throw new AssertionError("changed title scheduled twice");
+if(MetadataFadeRow.redraws!=masks+2)throw new AssertionError("both metadata masks must follow new text");
+masks=MetadataFadeRow.redraws;
+feed(v,next,"music");
+check(SlowMarqueeTextView.schedules==before+1&&MetadataFadeRow.redraws==masks);
+next.queueId++;
+feed(v,next,"music");
+check(SlowMarqueeTextView.schedules==before+2&&MetadataFadeRow.redraws==masks);
+feed(v,new MediaListenerService.Snapshot("com.tw.media","Track","Artist"),"music");
 v.setStatus("Unavailable","Retry");check(primary(v).equals("Unavailable"));
 v.setStatus("","");check(primary(v).equals("Track"));
 feed(v,new MediaListenerService.Snapshot("com.navimods.radio","Radio","FM"),"radio");check(primary(v).equals("FM"));

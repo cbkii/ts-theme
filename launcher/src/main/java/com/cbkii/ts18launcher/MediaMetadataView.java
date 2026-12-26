@@ -104,16 +104,22 @@ final class MediaMetadataView extends LinearLayout {
         MediaMetadataPolicy.Change change = MediaMetadataPolicy.update(
                 lastPrimary, lastSecondary, lastSourceIdentity, sourceIdentity,
                 display.primary, display.secondary);
-        boolean itemChanged = lastSourceIdentity != null && !lastSourceIdentity.equals(sourceIdentity);
         lastSourceIdentity = sourceIdentity;
         if (change.primaryChanged) {
-            lastPrimary = change.primary;
-            primary.setText(change.primary);
-            if (itemChanged) primary.restartForItem();
+            if (change.primary.equals(lastPrimary)) {
+                // Same title on a different queue item. No text change to restart the hold.
+                primary.restartForItem();
+            } else {
+                lastPrimary = change.primary;
+                primary.setText(change.primary);
+                // A new line can change the parent fade even at the same scroll offset.
+                primaryRow.invalidate();
+            }
         }
         if (change.secondaryChanged) {
             lastSecondary = change.secondary;
             secondary.setText(change.secondary);
+            secondaryRow.invalidate();
             secondaryRow.setVisibility(change.secondary.isEmpty() ? View.GONE : View.VISIBLE);
         }
     }
