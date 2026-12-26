@@ -170,11 +170,16 @@ if ! setup_offered; then
   done
   setup_offered || { echo 'F01: first-run offer never persisted on the disposable AVD.' >&2; exit 1; }
 fi
+# Stopping the foreground setup task brings launcher3 forward. Its draw can
+# satisfy the next am -W before our process even exists. Park in Settings
+# first and prove the requested window has focus before sampling its PID.
+adb shell am start -W -a android.settings.SETTINGS -f 0x10040000 > "$proof/before-input.txt"
 adb shell am force-stop com.cbkii.ts18launcher
 adb shell am start -W -n com.cbkii.ts18launcher/.LauncherActivity > "$proof/input-boundary.txt"
+assert_launcher_focus
 input_pid=$(launcher_pid)
 [[ $input_pid =~ ^[0-9]+$ ]]
-assert_launcher_focus
+# Both user-leaving paths must run in that same process.
 {
   adb shell am start -W -f 0x10040000 -a android.settings.SETTINGS
   adb shell am start -W -n com.cbkii.ts18launcher/.LauncherActivity
