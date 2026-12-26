@@ -22,13 +22,27 @@ public final class MediaCommandResult {
     public final boolean playingObserved;
     /** True when a transport command actually left the launcher. */
     public final boolean dispatched;
+    /** A missing session or failed browser prevented transport. Only this permits staging. */
+    public final boolean preparationAllowed;
 
     public MediaCommandResult(Outcome outcome, String message, boolean playingObserved,
                               boolean dispatched) {
+        this(outcome, message, playingObserved, dispatched, false);
+    }
+
+    public static MediaCommandResult sessionUnavailable(Outcome outcome, String message) {
+        if (outcome != Outcome.FAILED && outcome != Outcome.SOURCE_LOST)
+            throw new IllegalArgumentException("Expected a pre-transport failure");
+        return new MediaCommandResult(outcome, message, false, false, true);
+    }
+
+    private MediaCommandResult(Outcome outcome, String message, boolean playingObserved,
+                               boolean dispatched, boolean preparationAllowed) {
         this.outcome = outcome;
         this.message = message == null ? "" : message;
         this.playingObserved = playingObserved;
         this.dispatched = dispatched;
+        this.preparationAllowed = preparationAllowed;
     }
 
     /** The UI may treat the action as settled without showing an error. */

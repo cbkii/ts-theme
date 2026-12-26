@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from test_music_identity import method
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = ROOT / 'launcher/src/main/java'
@@ -24,11 +25,12 @@ public static final long ACTION_PLAY=4,ACTION_PAUSE=2,ACTION_PLAY_PAUSE=512,ACTI
 import android.media.session.PlaybackState;import com.cbkii.ts18launcher.media.*;import java.util.*;
 public class Harness {
 static class Clock implements DirectSourceEngine.Clock {long now=100;List<Runnable> timers=new ArrayList<>();public long nowMs(){return now;}public Object schedule(long d,Runnable r){timers.add(r);return r;}public void cancel(Object o){timers.remove(o);}void expire(){now+=20000;for(Runnable r:new ArrayList<>(timers)){timers.remove(r);r.run();}}}
-static class Transport implements DirectSourceEngine.Transport {List<DirectOperation> sent=new ArrayList<>();long deadline;public boolean dispatch(Object t,DirectOperation o){sent.add(o);return true;}public boolean dispatchDeadline(Object t,long d){deadline=d;return dispatch(t,DirectOperation.PLAY);}}
+static class Transport implements DirectSourceEngine.Transport {List<DirectOperation> sent=new ArrayList<>();long deadline;boolean accept=true;public boolean dispatch(Object t,DirectOperation o){sent.add(o);return accept;}public boolean dispatchDeadline(Object t,long d){deadline=d;return dispatch(t,DirectOperation.PLAY);}}
 static class Starter implements DirectSourceEngine.Starter {int starts;boolean passive=true;public boolean canStart(String p){return true;}public boolean canPreparePassive(String p){return passive;}public void start(Object o,String p){starts++;}public void abandon(Object o,String p){}public void release(Object o,String p){}}
 static class Rig {Clock c=new Clock();Transport t=new Transport();Starter s=new Starter();List<MediaCommandResult> results=new ArrayList<>();String pkg;DirectSourceEngine e;Rig(String p){this(p,true);}Rig(String p,boolean withStarter){pkg=p;e=new DirectSourceEngine(MediaSourceKey.MUSIC,t,c,new DirectSourceEngine.Labels(){public String sourceLabel(){return "Music";}public String appLabel(String p){return p;}},withStarter?s:null);e.attach(p);e.onSessions(false,Collections.emptyList());}SessionObservation state(long actions,boolean deadline,int nativeState,String item){return new SessionObservation("token",pkg,nativeState,actions,item,"cached title","",deadline,true);}void offer(SessionObservation x){e.onSessions(false,Collections.singletonList(x));}void tap(){e.command(pkg,MediaUserAction.PLAY_PAUSE,results::add);}}
 static void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
 public static void main(String[] args){
+ActivityHarness.checkFallbacks();
 Rig cached=new Rig("com.tw.media");cached.offer(cached.state(6,true,2,"raw-cached"));cached.e.commandUntil(cached.pkg,MediaUserAction.PLAY,350,cached.results::add);check(cached.t.deadline==350,"cached paused item escaped bounded HOME Play");
 Rig unsupportedCached=new Rig("com.tw.media");unsupportedCached.offer(unsupportedCached.state(6,false,2,"raw-cached"));unsupportedCached.e.commandUntil(unsupportedCached.pkg,MediaUserAction.PLAY,350,unsupportedCached.results::add);check(unsupportedCached.t.sent.isEmpty(),"cached item bypassed missing HOME capability");
 Rig r=new Rig("com.tw.media");r.tap();check(r.s.starts==1,"no cold bind");r.offer(r.state(0,false,0,""));check(r.results.isEmpty()&&r.t.sent.isEmpty()&&r.e.state().starting,"initial capability snapshot consumed tap");r.tap();r.e.onSessionChanged(r.state(4,false,0,""));check(r.t.sent.isEmpty(),"Auxio deadline bypassed");r.e.onSessionChanged(r.state(4,true,0,""));check(r.t.sent.equals(Collections.singletonList(DirectOperation.PLAY))&&r.t.deadline>r.c.now,"no one bounded Play");r.e.onSessionChanged(r.state(4,true,3,"song"));check(r.results.size()==2,"joined tap lost");
@@ -61,6 +63,101 @@ System.out.println("PASS M2 delayed actions/capability, joined tap, bounded Auxi
 }}
 ''',
         }
+        activity = (MAIN / 'com/cbkii/ts18launcher/LauncherActivity.java').read_text()
+        files['com/cbkii/ts18launcher/media/direct/ActivityHarness.java'] = '''
+package com.cbkii.ts18launcher.media.direct;
+import com.cbkii.ts18launcher.media.*;
+import android.media.session.PlaybackState;
+import java.util.*;
+import static com.cbkii.ts18launcher.media.direct.Harness.check;
+
+// Exercise the real Activity completion and Direct engine together. A transport
+// refusal can happen after the controller has seen a command.
+class ActivityHarness {
+    static class MediaListenerService {
+        enum Command { PLAY_PAUSE, NEXT }
+        static void refreshActiveSessions() {}
+    }
+    static class LegacyMediaBackend {
+        static MediaUserAction userAction(MediaListenerService.Command c) { return MediaUserAction.valueOf(c.name()); }
+    }
+    static class ProcessMediaSessionMonitor { static void refresh(Object o) {} }
+    static class AppResolver { static String labelFor(Object o,String p,String l) { return l; } }
+    static class MediaEventTrace { static void record(String a,String b,String c) {} }
+    boolean isDestroyed() { return false; }
+    boolean isFinishing() { return false; }
+    void updateLabels() {}
+    void showMediaCommandMessage(String m) {}
+    int mediaStatusGeneration=1, stages, failures;
+    boolean mediaStatusActive;
+    Harness.Rig rig = new Harness.Rig("com.tw.media");
+    ActivityHarness mediaFacade() { return this; }
+    MediaEngine engine(MediaSourceKey k) { return MediaEngine.DIRECT; }
+    boolean playing(MediaSourceKey k,String p) { return rig.e.playing(p); }
+    void commandUntil(MediaSourceKey k,String p,MediaUserAction a,long d,MediaBackend.ResultCallback cb) {
+        rig.e.commandUntil(p,a,d,cb);
+    }
+    void command(MediaSourceKey k,String p,MediaUserAction a,MediaBackend.ResultCallback cb) { throw new AssertionError(); }
+    void resumePreparedSource(MediaSourceKey k,String p,long d,MediaBackend.ResultCallback cb) {
+        commandUntil(k,p,MediaUserAction.PLAY,d,cb);
+    }
+    boolean prepareSourceForCommand(MediaSourceKey k,String l,String p,MediaListenerService.Command c,int g,long d) {
+        check(d==12100, "new deadline");
+        stages++;
+        return true;
+    }
+    void settleSourceCommandFailure(MediaSourceKey k,String l,String p,MediaListenerService.Command c,int g,String m) {
+        failures++;
+    }
+''' + method(activity, 'private void dispatchSourceCommand(') + '''
+    void tap(boolean staged) {
+        dispatchSourceCommand(MediaSourceKey.MUSIC,"Music",rig.pkg,MediaListenerService.Command.PLAY_PAUSE,1,12100,staged);
+    }
+    static void checkFallbacks() {
+        for (int state : new int[] {PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING,
+                                    PlaybackState.STATE_CONNECTING, PlaybackState.STATE_PAUSED}) {
+            ActivityHarness lost = new ActivityHarness();
+            lost.rig.offer(lost.rig.state(6,true,state,"track"));
+            lost.rig.t.accept=false;
+            lost.tap(false);
+            DirectOperation expected = state == PlaybackState.STATE_PAUSED ? DirectOperation.PLAY : DirectOperation.PAUSE;
+            check(lost.rig.t.sent.equals(Collections.singletonList(expected)), "unexpected transport");
+            check(lost.stages==0 && lost.failures==1, "refused " + expected + " entered Play preparation");
+        }
+        ActivityHarness cold = new ActivityHarness();
+        cold.tap(false);
+        cold.rig.e.onStartFailed(cold.rig.pkg,"browser refused");
+        check(cold.stages==1 && cold.failures==0 && cold.rig.t.sent.isEmpty(), "cold fallback lost");
+        cold.tap(true);
+        cold.rig.e.onStartFailed(cold.rig.pkg,"browser still unavailable");
+        check(cold.stages==1 && cold.failures==1, "staged failure retried");
+        ActivityHarness cancelled = new ActivityHarness();
+        cancelled.tap(false);
+        cancelled.rig.e.cancelPendingStart();
+        check(cancelled.stages==0 && cancelled.failures==1, "cancelled Play revived");
+        ActivityHarness denied = new ActivityHarness();
+        denied.rig = new Harness.Rig("com.navimods.radio",false);
+        denied.tap(false);
+        check(denied.stages==0 && denied.failures==1, "missing observation permission opened source");
+        denied.rig.e.onSessions(true, Collections.emptyList());
+        denied.tap(false);
+        check(denied.stages==1 && denied.failures==1, "confirmed missing session cannot prepare");
+        ActivityHarness ambiguous = new ActivityHarness();
+        ambiguous.tap(false);
+        ambiguous.rig.e.onSessions(true, Arrays.asList(ambiguous.rig.state(6,true,2,"one"),
+                new SessionObservation("other",ambiguous.rig.pkg,2,6,"two","","",true,true)));
+        check(ambiguous.stages==0 && ambiguous.failures==1, "ambiguous sessions triggered preparation");
+        ActivityHarness pending = new ActivityHarness();
+        pending.rig.offer(pending.rig.state(6,true,PlaybackState.STATE_PAUSED,"track"));
+        pending.tap(false);
+        pending.rig.c.now+=1000;
+        pending.rig.t.accept=false;
+        pending.tap(false);
+        check(pending.rig.t.sent.equals(Arrays.asList(DirectOperation.PLAY, DirectOperation.PAUSE))
+                && pending.stages==0 && pending.failures==1, "failed cancellation restarted Play");
+    }
+}
+'''
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for name, text in files.items():

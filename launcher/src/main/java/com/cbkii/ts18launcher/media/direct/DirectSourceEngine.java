@@ -325,7 +325,8 @@ public final class DirectSourceEngine {
         if (unavailable != null) {
             if ((action == MediaUserAction.PLAY_PAUSE || action == MediaUserAction.PLAY) && startable()) {
                 if (pendingStart == null && !bindRetryAdmitted(true)) {
-                    deliver(callback, failed(labels.appLabel(packageName)
+                    deliver(callback, MediaCommandResult.sessionUnavailable(MediaCommandResult.Outcome.FAILED,
+                            labels.appLabel(packageName)
                             + " media connection is still unavailable · it will be retried after unlock, storage, wake or HOME return"));
                     return;
                 }
@@ -505,7 +506,8 @@ public final class DirectSourceEngine {
         connectionFailed = true;
         cancelPrepare();
         availability = MediaSourceState.Availability.CONNECTION_FAILED;
-        endStart(MediaCommandResult.Outcome.FAILED, labels.appLabel(packageName) + " " + reason);
+        endStart(MediaCommandResult.sessionUnavailable(MediaCommandResult.Outcome.FAILED,
+                labels.appLabel(packageName) + " " + reason));
         publish();
     }
 
@@ -706,11 +708,15 @@ public final class DirectSourceEngine {
     }
 
     private void endStart(MediaCommandResult.Outcome outcome, String message) {
+        endStart(new MediaCommandResult(outcome, message, false, false));
+    }
+
+    private void endStart(MediaCommandResult result) {
         Pending start = pendingStart;
         if (start == null) return;
         pendingStart = null;
         if (start.timer != null) { clock.cancel(start.timer); start.timer = null; }
-        deliverAll(start, new MediaCommandResult(outcome, message, false, false));
+        deliverAll(start, result);
         if (attached) publish();
     }
 
@@ -803,10 +809,14 @@ public final class DirectSourceEngine {
             case AMBIGUOUS_SOURCE:
                 return failed(app + " has several sessions · open it to choose");
             case CONNECTION_FAILED:
-                return failed(app + " media service connection failed");
+                return MediaCommandResult.sessionUnavailable(MediaCommandResult.Outcome.FAILED,
+                        app + " media service connection failed");
             case SOURCE_LOST:
-                return new MediaCommandResult(MediaCommandResult.Outcome.SOURCE_LOST,
-                        app + " playback service stopped", false, false);
+                return MediaCommandResult.sessionUnavailable(MediaCommandResult.Outcome.SOURCE_LOST,
+                        app + " playback service stopped");
+            case NO_SESSION:
+                return MediaCommandResult.sessionUnavailable(MediaCommandResult.Outcome.FAILED,
+                        app + " has no connected playback service");
             case SERVICE_UNAVAILABLE:
                 return failed("Media service not answering · try again");
             default:

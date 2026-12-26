@@ -608,10 +608,11 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
                     showMediaCommandMessage(AppResolver.labelFor(this, packageName, label)
                             + " didn't start in time · tap Play again");
             } else {
-                if (!staged && !result.dispatched && command == MediaListenerService.Command.PLAY_PAUSE
-                        && result.outcome != com.cbkii.ts18launcher.media.MediaCommandResult.Outcome.UNSUPPORTED
+                // A lost controller may already have received a Pause or Play. Only a
+                // pre-transport readiness failure can continue into Play-only staging.
+                if (!staged && wantedPlay && result.preparationAllowed
                         && mediaFacade().engine(key) == MediaEngine.DIRECT
-                        && !result.playingObserved && (key == MediaSourceKey.RADIO || key == MediaSourceKey.MUSIC)
+                        && (key == MediaSourceKey.RADIO || key == MediaSourceKey.MUSIC)
                         && prepareSourceForCommand(key, label, packageName, command, generation, deadline)) return;
                 MediaEventTrace.record("readiness", "background-only-command-failed", packageName);
                 settleSourceCommandFailure(key, label, packageName, command, generation, result.message);
