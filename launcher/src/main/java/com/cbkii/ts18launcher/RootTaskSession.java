@@ -89,6 +89,7 @@ final class RootTaskSession {
         for (String field : fields)
             if (field == null || !field.matches("[A-Za-z0-9_./,-]{1,240}"))
                 return NavigationHelperResult.failure("BAD_ARGUMENT", "root session");
+        if (requestEpoch != epoch) return NavigationHelperResult.failure("STALE_PRESENTATION", "before connect");
         if (!connect(deadline)) return null;
         long id = ++sequence;
         long started = SystemClock.elapsedRealtime();

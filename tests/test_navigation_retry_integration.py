@@ -54,13 +54,16 @@ class NavigationRootHelper {
     static final String PKG="app.organicmaps.incar";
     static final List<String> calls=new ArrayList<>();
     static int live, launches;
+    static boolean splash, stayHidden;
     static String top, evidence;
     private String policy;
     NavigationRootHelper(android.content.Context c) {}
     void setColdLaunchPolicy(String p) { policy=p; }
     void setColdLaunchPolicy(String p,long until) { policy=p; }
-    void setPresentationEpoch(long e) {}
-    void setDeadline(long d) {}
+    private volatile long epoch;
+    void setPresentationEpoch(long e) { epoch=e; }
+    long presentationEpoch() { return epoch; }
+    boolean beginOperation(long d,long e) { return epoch==e; }
     NavigationHelperResult parkWindowedTask(String p,int t,String h,int ht) { throw new AssertionError(); }
     static String task(int id,String code) {
         return "OK code="+code+" user=0 task="+id+" display=0 stack=4 package="+PKG+
@@ -69,7 +72,7 @@ class NavigationRootHelper {
     NavigationHelperResult run(String action,String... args) {
         if (!PKG.equals(args[0])) throw new AssertionError("unowned package");
         int hint=Integer.parseInt(args[action.equals("present-native") ? 6 :
-                action.equals("resume-windowed") ? 5 : args.length-1]);
+                (action.equals("resume-windowed") || action.equals("resume-splash")) ? 5 : args.length-1]);
         calls.add(action+"/"+hint);
         if (action.equals("status-shell") && evidence!=null) return NavigationHelperResult.parse(evidence);
         if (action.equals("present-native")) {
@@ -79,6 +82,17 @@ class NavigationRootHelper {
             return NavigationHelperResult.parse(task(live,"PRESENTED_NATIVE"));
         }
         if (live==0 || hint>0 && hint!=live) return NavigationHelperResult.parse("FAIL code=TASK_NOT_FOUND");
+        if (splash) {
+            if (action.startsWith("status"))
+                return NavigationHelperResult.parse(task(live,"STATUS").replace("visible=1 drawn=1",
+                        "visible=0 drawn=unknown method=N2 phase=task-observation"));
+            if (action.equals("resume-windowed")) return NavigationHelperResult.failure("BOOTSTRAP_PENDING","");
+            if (!action.equals("resume-splash") || hint!=42 || !args[8].equals("4"))
+                throw new AssertionError("unexpected splash action "+calls);
+            if (stayHidden) return NavigationHelperResult.failure("ROOT_TRANSACTION_UNCERTAIN","");
+            splash=false; top="MwmActivity";
+            return NavigationHelperResult.parse("OK code=SPLASH_FOCUSED task=42");
+        }
         if (action.startsWith("status")) return NavigationHelperResult.parse(task(live,"STATUS"));
         if (!action.equals("resume-windowed") || !top.equals("MwmActivity")) throw new AssertionError(calls.toString());
         return NavigationHelperResult.parse(task(live,"RESUMED_NATIVE"));
@@ -127,7 +141,45 @@ public class Harness extends NavigationRootHelper {
         }
         c.destroy();
     }
+    static void hiddenStartup(boolean uncertain) throws Exception {
+        View.jobs.clear(); calls.clear(); launches=0; live=42; evidence=null;
+        top="DownloadResourcesActivity"; splash=true; stayHidden=uncertain;
+        android.os.SystemClock.now=1000;
+        TestingProfiles.nav="N2";
+        NativeNavigationPanel panel=new NativeNavigationPanel();
+        var c=new NavigationWindowController(new android.app.Activity(),panel);
+        c.onHomeVisible();
+        Handler.deliver(); // live task discovered
+        CompactStartupClient.next=new CompactStartupClient.Snapshot(true,true,false,-1);
+        CompactStartupClient.deliver();
+        Handler.deliver(); // ordinary warm resume refuses bootstrap
+        View.next();
+        Handler.deliver(); // read back exact hidden task
+        check(!c.startupNavigationReady(),"splash marked ready");
+        Handler.deliver(); // one focus-only continuation
+        check(Collections.frequency(calls,"resume-splash/42")==1 && launches==0,"missing focus-only continuation");
+        check(!c.startupNavigationReady(),"focus alone marked ready");
+        if (uncertain) {
+            for (int i=0; i<10 && !View.jobs.isEmpty(); i++) {
+                View.next();
+                Handler.deliver();
+            }
+            check(Collections.frequency(calls,"resume-splash/42")==1 && launches==0,"replayed uncertain focus");
+            check(!c.startupNavigationReady() && panel.error.contains("Maps didn’t finish starting"),"unknown claimed ready");
+        } else {
+            View.next();
+            Handler.deliver(); // MwmActivity observed
+            Handler.deliver(); // verify normal compact presentation
+            check(!c.startupNavigationReady(),"map without renderer marked ready");
+            CompactStartupClient.next=CompactStartupClient.Snapshot.known();
+            CompactStartupClient.deliver();
+            check(c.startupNavigationReady() && c.startupTaskId()==42 && launches==0,"failed to reuse the splash task");
+        }
+        c.destroy(); splash=false;
+    }
     public static void main(String[] args)throws Exception {
+        hiddenStartup(false);
+        hiddenStartup(true);
         runCase(83,"MwmActivity",null);
         runCase(83,"SettingsActivity",null);
         runCase(0,"MwmActivity",null);

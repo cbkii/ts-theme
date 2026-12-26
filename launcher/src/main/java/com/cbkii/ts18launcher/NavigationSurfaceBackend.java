@@ -13,6 +13,10 @@ interface NavigationSurfaceBackend {
     void resume(String packageName, NavigationWindowBounds bounds, int taskId,
             String homePackage, int homeTaskId, Callback callback);
     void status(String packageName, int taskId, Callback callback);
+    default void resumeSplash(String packageName, NavigationWindowBounds bounds, int taskId, int stackId,
+            String homePackage, int homeTaskId, Callback callback) {
+        callback.onResult(NavigationHelperResult.failure("SPLASH_RESUME_UNSUPPORTED", ""));
+    }
     default void returnHome(String packageName, int taskId, String homePackage, int homeTaskId, Callback callback) {
         callback.onResult(NavigationHelperResult.failure("HOME_RETURN_UNSUPPORTED", ""));
     }

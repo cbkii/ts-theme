@@ -241,6 +241,34 @@ public static void main(String[] args)throws Exception{
  RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.first="BOOTSTRAP_PENDING";RawFreeformTaskBackend.bootstrapMode=true;
  p=new NativeNavigationPanel();c=start(p);c.onHomeStopped();android.view.View.drain();
  check(RawFreeformTaskBackend.statuses==2&&RawFreeformTaskBackend.presents==1&&RawFreeformTaskBackend.resumes==1&&RawFreeformTaskBackend.departures==0,"normal bootstrap observation/repair lost at HOME stop");
+ // An authenticated renderer edge may end the bootstrap delay, not verify the task.
+ RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.first="BOOTSTRAP_PENDING";
+ CompactStartupClient.next=new CompactStartupClient.Snapshot(true,true,false,-1);
+ p=new NativeNavigationPanel();c=start(p);
+ CompactStartupClient.next=new CompactStartupClient.Snapshot(true,true,true,83);CompactStartupClient.deliver();
+ check(RawFreeformTaskBackend.statuses==1&&RawFreeformTaskBackend.resumes==0,"foreign renderer consumed the bootstrap delay");
+ CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();
+ check(RawFreeformTaskBackend.statuses==2&&RawFreeformTaskBackend.resumes==1&&c.startupNavigationReady(),
+       "fresh map was held behind a bootstrap timer");
+ android.view.View.drain();check(RawFreeformTaskBackend.statuses==2&&RawFreeformTaskBackend.presents==1,
+       "timed observation replayed after the renderer edge");c.destroy();
+ // HOME input during the read-only wait must not leave a stale "recovering" claim.
+ RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.first="BOOTSTRAP_PENDING";
+ p=new NativeNavigationPanel();c=start(p);
+ check(!p.error.contains("BOOTSTRAP_PENDING")&&p.starting.equals("Starting Maps…"),"diagnostic codes leaked into the map panel");
+ c.cancelAutomaticColdStart("touch");android.view.View.drain();
+ check(p.starting.startsWith("Map start paused")&&RawFreeformTaskBackend.statuses==1
+       &&RawFreeformTaskBackend.presents==1&&RawFreeformTaskBackend.resumes==0,"cancelled bootstrap still advertised recovery");
+ p.retry.run();android.view.View.drain();
+ check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==1,"panel tap did not restore the accepted task");c.destroy();
+ // A new singleTask HOME intent after a user yield may arrive much later without an onStop.
+ RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.first="BOOTSTRAP_PENDING";
+ p=new NativeNavigationPanel();c=start(p);c.cancelAutomaticColdStart("touch");
+ android.os.SystemClock.now+=90000;c.onHomeVisible();android.view.View.drain();
+ check(RawFreeformTaskBackend.statuses==1&&RawFreeformTaskBackend.resumes==0,"ordinary visibility undid a yield");
+ c.onHomeVisible(true);android.view.View.drain();
+ check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==1&&RawFreeformTaskBackend.resumes==1,
+       "late explicit HOME inherited an expired bootstrap budget: "+p.error);c.destroy();
  // Retry can arrive after am start, before HOME stops under Splash, and before
  // the controller receives the worker result. Only a proven N2 launch may continue.
  for(boolean delayedTask:new boolean[]{false,true}){

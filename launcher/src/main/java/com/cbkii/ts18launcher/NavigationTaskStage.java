@@ -12,6 +12,12 @@ final class NavigationTaskStage {
 
     private NavigationTaskStage() {}
 
+    static boolean isSplash(String component) {
+        // Only the entry alias and its target defer the handoff until resume.
+        // DownloadResourcesLegacyActivity may already be waiting for a user choice.
+        return (MAPS + "SplashActivity").equals(component) || (MAPS + "DownloadResourcesActivity").equals(component);
+    }
+
     /**
      * MAP for the map Activity; BOOTSTRAP_PENDING only for the splash/resource-setup entries; any
      * other Organic Maps Activity on top (settings, downloader, bookmarks, editor, ...) is the
@@ -19,9 +25,7 @@ final class NavigationTaskStage {
      */
     static String of(String component) {
         if ((MAPS + "MwmActivity").equals(component)) return MAP;
-        if ((MAPS + "SplashActivity").equals(component)
-                || (MAPS + "DownloadResourcesActivity").equals(component)
-                || (MAPS + "DownloadResourcesLegacyActivity").equals(component)) return BOOTSTRAP_PENDING;
+        if (isSplash(component) || (MAPS + "DownloadResourcesLegacyActivity").equals(component)) return BOOTSTRAP_PENDING;
         return component != null && component.startsWith("app.organicmaps.incar/") ? USER_ACTIVITY : BOOTSTRAP_PENDING;
     }
 }

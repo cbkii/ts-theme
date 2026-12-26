@@ -228,7 +228,8 @@ public final class NavTaskBridge {
         int taskId, homeId;
         Rect target = null;
         boolean sourceReturn = "startup-home".equals(action) && a.length == 7;
-        if ("resume-windowed".equals(action) && a.length == 10) {
+        boolean continueSplash = "resume-splash".equals(action) && a.length == 11;
+        if (continueSplash || ("resume-windowed".equals(action) && a.length == 10)) {
             taskId = Integer.parseInt(a[7]); homeId = Integer.parseInt(a[9]);
             if (!"com.cbkii.ts18launcher".equals(a[8])) throw new IllegalArgumentException("BAD_HOME_PACKAGE");
             target = new Rect(Integer.parseInt(a[3]), Integer.parseInt(a[4]), Integer.parseInt(a[5]), Integer.parseInt(a[6]));
@@ -261,6 +262,36 @@ public final class NavTaskBridge {
         request.taskEvidence = task.evidence("before");
         Task home = resolve(stacks.invoke(service), "com.cbkii.ts18launcher", user, homeId);
         requireHome(home);
+        if (continueSplash) {
+            // A stopped splash cannot finish its foreground-only handoff. Only unpark
+            // a proven hidden compact entry behind our exact, unmasked HOME window.
+            // No start, mode change, resize, claim release or assertion of map readiness.
+            int expectedStack = Integer.parseInt(a[10]);
+            requireHiddenSplash(task, expectedStack, target);
+            if (!request.maskTitle.isEmpty()) throw new IllegalStateException("FOREGROUND_CHANGED");
+            foreground(request, focused.invoke(service), homeId, homeId, user, false);
+            Object latest = stacks.invoke(service);
+            requireHome(resolve(latest, "com.cbkii.ts18launcher", user, homeId));
+            Task current = resolve(latest, pkg, user, 0);
+            requireHiddenSplash(current, expectedStack, target);
+            if (current.id != taskId || !current.component.equals(task.component)
+                    || !current.baseComponent.equals(task.baseComponent))
+                throw new IllegalStateException("TASK_AUTHORITY_CHANGED");
+            Object front = focused.invoke(service);
+            requireFocusedTask(front, homeId, user);
+            ComponentName top = (ComponentName) front.getClass().getField("topActivity").get(front);
+            if (top == null || !homeComponent(top.flattenToString()))
+                throw new IllegalStateException("FOREGROUND_CHANGED");
+            request.current();
+            focus.invoke(service, taskId);
+            // The Activity may have advanced before the readback. A subsequent
+            // independent status and fresh renderer evidence still own readiness.
+            request.current();
+            Object after = focused.invoke(service);
+            requireFocusedTask(after, taskId, user);
+            return "OK code=SPLASH_FOCUSED user=" + user + " package=" + pkg
+                    + " task=" + taskId + " stack=" + expectedStack + " display=0 launched=0 method=N2";
+        }
         if (sourceReturn) {
             if (task.display != 0 || task.taskCount != 1 || task.activityType != 1 || task.mode != 1 || task.foreignTop
                     || !a[3].equals(task.component)) throw new IllegalStateException("TASK_AUTHORITY_CHANGED");
@@ -327,14 +358,7 @@ public final class NavTaskBridge {
             focus.invoke(service, taskId);
             // setFocusedTask is void: a rejected or racing focus must not return RESUMED_NATIVE
             // while HOME remains foreground. Re-read the focused stack and require the map task.
-            Object verified = focused.invoke(service);
-            if (verified == null || verified.getClass().getField("displayId").getInt(verified) != 0)
-                throw new IllegalStateException("FOREGROUND_CHANGED");
-            int[] focusedIds = (int[]) verified.getClass().getField("taskIds").get(verified);
-            int[] focusedUsers = (int[]) verified.getClass().getField("taskUserIds").get(verified);
-            if (focusedIds == null || focusedUsers == null || focusedIds.length != 1
-                    || focusedUsers.length != 1 || focusedUsers[0] != user || focusedIds[0] != taskId)
-                throw new IllegalStateException("FOREGROUND_CHANGED");
+            requireFocusedTask(focused.invoke(service), taskId, user);
         }
         boolean geometry = false;
         for (int attempt = 0; attempt < 8; attempt++) {
@@ -390,6 +414,23 @@ public final class NavTaskBridge {
 
     private static String rectangle(Rect bounds) {
         return bounds == null ? "unknown" : bounds.left + "," + bounds.top + "," + bounds.right + "," + bounds.bottom;
+    }
+
+    private static void requireFocusedTask(Object verified, int taskId, int user) throws ReflectiveOperationException {
+        if (verified == null || verified.getClass().getField("displayId").getInt(verified) != 0)
+            throw new IllegalStateException("FOREGROUND_CHANGED");
+        int[] focusedIds = (int[]) verified.getClass().getField("taskIds").get(verified);
+        int[] focusedUsers = (int[]) verified.getClass().getField("taskUserIds").get(verified);
+        if (focusedIds == null || focusedUsers == null || focusedIds.length != 1
+                || focusedUsers.length != 1 || focusedUsers[0] != user || focusedIds[0] != taskId)
+            throw new IllegalStateException("FOREGROUND_CHANGED");
+    }
+
+    private static void requireHiddenSplash(Task task, int stack, Rect target) {
+        requireParkable(task);
+        if (stack < 0 || task.stack != stack || task.mode != 5 || task.visible != 0 || !target.equals(task.bounds)
+                || !NavigationTaskStage.isSplash(task.baseComponent) || !NavigationTaskStage.isSplash(task.component))
+            throw new IllegalStateException("TASK_AUTHORITY_CHANGED");
     }
 
     private static void requireMap(Task task) {

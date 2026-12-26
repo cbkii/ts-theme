@@ -22,6 +22,8 @@ class RootBrokerTests(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory()
         cls.root = Path(cls.temp.name)
         stubs = dict(STUBS)
+        stubs["android/app/StackInfo.java"] = stubs["android/app/StackInfo.java"].replace(
+            "public class StackInfo {", "public class StackInfo { public boolean visible=true;")
         stubs["android/graphics/Rect.java"] = """package android.graphics;
 public class Rect {public int left,top,right,bottom;public Rect(){}public Rect(int l,int t,int r,int b){left=l;top=t;right=r;bottom=b;}
 public boolean isEmpty(){return left>=right||top>=bottom;}public boolean equals(Object o){return o instanceof Rect r&&left==r.left&&top==r.top&&right==r.right&&bottom==r.bottom;}}
@@ -38,7 +40,7 @@ void resizeStack(int id,android.graphics.Rect b,boolean d,boolean p,boolean a,in
 import java.util.*;import java.nio.file.*;import android.content.ComponentName;import android.graphics.Rect;
 public class ActivityTaskManager {static final Service SERVICE=new Service();public static IActivityTaskManager getService(){return SERVICE;}
 public static class Service implements IActivityTaskManager {
-final StackInfo map=new StackInfo(),home=new StackInfo(),music=new StackInfo(),foreign=new StackInfo();int focused=7,recreating;
+final StackInfo map=new StackInfo(),home=new StackInfo(),music=new StackInfo(),foreign=new StackInfo();int focused=7,recreating,reads;
 Service(){home.taskIds=new int[]{7};home.taskNames=new String[]{"com.cbkii.ts18launcher/com.cbkii.ts18launcher.HomeAlias"};home.stackId=0;
 home.topActivity=ComponentName.unflattenFromString("com.cbkii.ts18launcher/com.cbkii.ts18launcher.LauncherActivity");home.configuration.windowConfiguration.type=2;
 music.taskIds=new int[]{84};music.taskNames=new String[]{"com.tw.media/com.tw.music.MusicActivity"};music.stackId=5;
@@ -49,6 +51,22 @@ if(System.getenv("CASE").startsWith("radio")){focused=84;music.taskNames=new Str
 if("radio-shared".equals(System.getenv("CASE"))){music.taskIds=new int[]{84,85};music.taskNames=new String[]{"com.navimods.radio/com.navimods.radio.Main","other.app/.Main"};music.taskUserIds=new int[]{0,0};}
 if("radio-permission".equals(System.getenv("CASE")))music.topActivity=ComponentName.unflattenFromString("com.android.permissioncontroller/.GrantPermissionsActivity");
 if("bootstrap".equals(System.getenv("CASE")))focused=42;
+if(System.getenv("CASE").startsWith("splash-")){
+ String test=System.getenv("CASE");
+ map.configuration.windowConfiguration.mode=5;
+ map.taskBounds=new Rect[]{new Rect(0,141,1131,702)};
+ map.topActivity=ComponentName.unflattenFromString(map.taskNames[0]);
+ map.visible=test.equals("splash-visible");
+ if(test.equals("splash-other"))focused=99;
+ if(test.equals("splash-focused"))focused=42;
+ if(test.equals("splash-real"))map.topActivity=ComponentName.unflattenFromString("app.organicmaps.incar/app.organicmaps.SplashActivity");
+ if(test.equals("splash-legacy"))map.topActivity=ComponentName.unflattenFromString("app.organicmaps.incar/app.organicmaps.DownloadResourcesLegacyActivity");
+ if(test.equals("splash-permission"))map.topActivity=ComponentName.unflattenFromString("com.android.permissioncontroller/.GrantPermissionsActivity");
+ if(test.equals("splash-settings"))map.topActivity=ComponentName.unflattenFromString("app.organicmaps.incar/app.organicmaps.settings.SettingsActivity");
+ if(test.equals("splash-unknown"))map.topActivity=null;
+ if(test.equals("splash-full"))map.configuration.windowConfiguration.mode=1;
+ if(test.equals("splash-base"))map.taskNames[0]="app.organicmaps.incar/app.organicmaps.MwmActivity";
+}
 if("stale-fullscreen".equals(System.getenv("CASE"))){map.configuration.windowConfiguration.mode=5;map.taskBounds=new Rect[]{new Rect(0,141,1131,702)};}
 if("foreign".equals(System.getenv("CASE"))||"stale-fullscreen".equals(System.getenv("CASE")))focused=99;
 if("shared".equals(System.getenv("CASE"))){map.taskIds=new int[]{42,43};map.taskUserIds=new int[]{0,0};map.taskNames=new String[]{map.taskNames[0],"other.app/.Main"};}
@@ -57,14 +75,21 @@ if("user-settings".equals(System.getenv("CASE"))){map.configuration.windowConfig
 if("park-settings".equals(System.getenv("CASE")))map.topActivity=ComponentName.unflattenFromString("app.organicmaps.incar/app.organicmaps.settings.SettingsActivity");
 if("park-permission".equals(System.getenv("CASE")))map.topActivity=ComponentName.unflattenFromString("com.android.permissioncontroller/.GrantPermissionsActivity");
 writeFocus();}
-public List<StackInfo> getAllStackInfos(){if(recreating>0&&--recreating==0)map.topActivity=ComponentName.unflattenFromString("app.organicmaps.incar/app.organicmaps.MwmActivity");return Arrays.asList(map,home,music,foreign);}
+public List<StackInfo> getAllStackInfos(){
+if(++reads==3){
+ if("splash-changed".equals(System.getenv("CASE")))focused=99;
+ if("splash-now-visible".equals(System.getenv("CASE")))map.visible=true;
+ if("splash-replaced".equals(System.getenv("CASE")))map.taskIds=new int[]{43};
+ if("splash-home-dialog".equals(System.getenv("CASE")))home.topActivity=ComponentName.unflattenFromString("com.android.permissioncontroller/.GrantPermissionsActivity");
+}
+if(recreating>0&&--recreating==0)map.topActivity=ComponentName.unflattenFromString("app.organicmaps.incar/app.organicmaps.MwmActivity");return Arrays.asList(map,home,music,foreign);}
 public StackInfo getFocusedStackInfo(){return focused==7?home:focused==84?music:focused==99?foreign:map;}
 void writeFocus(){try{String component=getFocusedStackInfo().topActivity.flattenToString();if("dialog".equals(System.getenv("CASE")))component="com.android.permissioncontroller/.GrantPermissionsActivity";
 String mask="TS18Ready_10211_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 String dump="mCurrentFocus=Window{abc u0 "+component+"}\\n";
 if("mask".equals(System.getenv("CASE")))dump="  Window #0 Window{abc u0 "+mask+"}:\\n    mOwnerUid=10211 showForAllUsers=false\\n    mAttrs={ ty=APPLICATION_OVERLAY fmt=OPAQUE }\\n  mCurrentFocus=Window{abc u0 "+mask+"}\\n";
 Files.writeString(Path.of(System.getenv("FOCUS_FILE")),dump);}catch(Exception e){throw new RuntimeException(e);}}
-public void setFocusedTask(int id){System.out.println("FOCUS "+id);focused=id;
+public void setFocusedTask(int id){System.out.println("FOCUS "+id);if("splash-ignored".equals(System.getenv("CASE")))return;focused=id;
 if(id==7&&"radio-type-change".equals(System.getenv("CASE")))music.configuration.windowConfiguration.type=2;
 if(id==7&&"park-geometry".equals(System.getenv("CASE")))map.taskBounds=new Rect[]{new Rect(0,0,200,200)};
 if(id==7&&"park-replaced".equals(System.getenv("CASE")))map.taskIds=new int[]{43};
@@ -128,6 +153,56 @@ public void resizeStack(int id,Rect b,boolean d,boolean p,boolean a,int duration
         child.wait(timeout=3)
         self.assertEqual(0, child.returncode)
         child.stdout.close()
+
+    def test_hidden_splash_continues_only_behind_exact_home_without_relaunch(self):
+        fields = ["resume-splash", 0, "app.organicmaps.incar", 0, 141, 1131, 702, 42,
+                  "com.cbkii.ts18launcher", 7, 8]
+        for suffix in ("alias", "real"):
+            with self.subTest(suffix=suffix):
+                child = self.launch("splash-" + suffix)
+                observed = self.request(child, ["status", 0, "app.organicmaps.incar", 42])
+                self.assertIn("visible=0", observed[-1])
+                self.assertEqual(len(observed), 1)
+                result = self.request(child, fields, 2)
+                self.assertEqual(result[:-1], ["FOCUS 42"])
+                self.assertIn("OK code=SPLASH_FOCUSED", result[-1])
+                self.assertNotIn("RESUMED_NATIVE", result[-1])
+                self.assertEqual(len(self.request(child, fields, 3)), 1)
+                self.finish(child)
+
+    def test_splash_does_not_take_foreign_visible_changed_or_uncertain_task(self):
+        fields = ["resume-splash", 0, "app.organicmaps.incar", 0, 141, 1131, 702, 42,
+                  "com.cbkii.ts18launcher", 7, 8]
+        for suffix in ("other", "focused", "legacy", "visible", "permission", "settings", "full", "base",
+                       "unknown", "changed", "now-visible", "replaced", "home-dialog"):
+            with self.subTest(suffix=suffix):
+                child = self.launch("splash-" + suffix)
+                result = self.request(child, fields)
+                self.assertEqual(len(result), 1)
+                self.assertIn("FAIL code=", result[-1])
+                self.assertNotIn("BAD_ACTION", result[-1])
+                self.finish(child)
+        child = self.launch("splash-alias")
+        for i, (index, value) in enumerate(((10, 9), (7, 43), (9, 99), (4, 142), (1, 10)), 1):
+            changed = list(fields)
+            changed[index] = value
+            result = self.request(child, changed, i)
+            self.assertEqual(len(result), 1)
+            self.assertIn("FAIL code=", result[-1])
+        self.finish(child)
+
+    def test_splash_refuses_mask_and_stale_epoch_and_checks_focus_receipt(self):
+        fields = ["resume-splash", 0, "app.organicmaps.incar", 0, 141, 1131, 702, 42,
+                  "com.cbkii.ts18launcher", 7, 8]
+        child = self.launch("splash-ignored")
+        for i, (args, epoch) in enumerate(((fields, 2), (fields + ["TS18Ready_10211_" + "a"*32], 1)), 1):
+            lines = self.request(child, args, i, epoch)
+            self.assertEqual(len(lines), 1)
+            self.assertIn("FAIL code=", lines[-1])
+        result = self.request(child, fields, 3)
+        self.assertEqual(result[:-1], ["FOCUS 42"])
+        self.assertIn("FAIL code=FOREGROUND_CHANGED", result[-1])
+        self.finish(child)
 
     def test_readonly_status_and_verify_then_park_reuse_the_same_task(self):
         child = self.launch("bootstrap")

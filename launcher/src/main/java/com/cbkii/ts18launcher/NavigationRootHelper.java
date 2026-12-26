@@ -19,7 +19,7 @@ final class NavigationRootHelper {
     private static final Pattern COMPONENT = Pattern.compile(
             "[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+/(?:\\.[A-Za-z0-9_.$]+|[A-Za-z0-9_.$]+(?:\\.[A-Za-z0-9_.$]+)*)");
     private static final Pattern ACTION = Pattern.compile(
-            "probe|status|status-shell|reconcile-claim|present-native|verify-native|resume-windowed|fullscreen|park-windowed|background-fullscreen|probe-task-mode|startup-source|startup-home|return-home");
+            "probe|status|status-shell|reconcile-claim|present-native|verify-native|resume-windowed|resume-splash|fullscreen|park-windowed|background-fullscreen|probe-task-mode|startup-source|startup-home|return-home");
     private static final String ASSET = "nav/nav-window.sh";
     private static final long INSTALL_TIMEOUT_MS = 4000L;
     private static final long COMMAND_TIMEOUT_MS = 12000L;
@@ -29,7 +29,16 @@ final class NavigationRootHelper {
     private final String rootHelper;
     private boolean installedThisProcess;
     private long deadline;
-    private long presentationEpoch;
+    private volatile long presentationEpoch;
+    // Bound by the serial worker before running a submitted operation. A new HOME
+    // presentation invalidates old work without changing the authority it carries.
+    private long operationEpoch;
+    long presentationEpoch() { return presentationEpoch; }
+    boolean beginOperation(long elapsedDeadlineMs, long epoch) {
+        deadline = elapsedDeadlineMs;
+        operationEpoch = epoch;
+        return epoch == presentationEpoch;
+    }
     private int reconciledMapTask = -1;
     void setPresentationEpoch(long epoch) {
         presentationEpoch = epoch;
@@ -104,6 +113,8 @@ final class NavigationRootHelper {
     }
 
     synchronized NavigationHelperResult run(String action, String... args) {
+        if (operationEpoch != presentationEpoch)
+            return NavigationHelperResult.failure("STALE_PRESENTATION", "before helper admission");
         if (!ACTION.matcher(action == null ? "" : action).matches()) {
             return NavigationHelperResult.failure("BAD_ACTION", "");
         }
@@ -114,6 +125,22 @@ final class NavigationRootHelper {
         }
         if (Thread.currentThread().isInterrupted() || remaining() < 1500L)
             return NavigationHelperResult.failure("ACTION_TIMEOUT", "before helper admission");
+        if ("resume-splash".equals(action)) {
+            // No compatibility launch or shell fallback. The broker re-reads task,
+            // stack visibility, display, HOME and focus before touching this splash.
+            ColdAdmission receipt = coldAdmission;
+            if (args.length != 9 || !"app.organicmaps.incar".equals(args[0])
+                    || !admission.test(context) || coldAdmission != receipt
+                    || !("manual".equals(receipt.policy) || ("automatic".equals(receipt.policy)
+                        && android.os.SystemClock.elapsedRealtime() < receipt.until)))
+                return NavigationHelperResult.failure("SPLASH_ADMISSION_DENIED", "");
+            long until = android.os.SystemClock.elapsedRealtime() + remaining();
+            if ("automatic".equals(receipt.policy)) until = Math.min(until, receipt.until);
+            NavigationHelperResult result = RootTaskSession.get(context).run(operationEpoch, until,
+                    action, Integer.toString(AndroidUserId.current()), args[0], args[1], args[2],
+                    args[3], args[4], args[5], args[6], args[7], args[8]);
+            return result != null ? result : NavigationHelperResult.failure("SPLASH_RESUME_UNSUPPORTED", "");
+        }
         boolean mapFastPath = args.length > 0 && "app.organicmaps.incar".equals(args[0])
                 && ("status".equals(action) || "verify-native".equals(action) || "resume-windowed".equals(action) || "return-home".equals(action) || "park-windowed".equals(action) || "background-fullscreen".equals(action));
         boolean musicFastPath = args.length > 0 && "com.tw.media".equals(args[0]) && "startup-home".equals(action);
@@ -125,7 +152,7 @@ final class NavigationRootHelper {
             long until = android.os.SystemClock.elapsedRealtime() + remaining();
             NavigationHelperResult fast = "startup-home".equals(action)
                     ? session.runCurrent(until, fields.toArray(new String[0]))
-                    : session.run(presentationEpoch, until, fields.toArray(new String[0]));
+                    : session.run(operationEpoch, until, fields.toArray(new String[0]));
             if (fast != null && !"BRIDGE_API_UNSUPPORTED".equals(fast.code)) {
                 if (mapFastPath && fast.success && fast.userId == AndroidUserId.current()
                         && fast.displayId == 0 && fast.taskId > 0 && fast.taskId != reconciledMapTask
@@ -138,6 +165,8 @@ final class NavigationRootHelper {
                 return fast;
             }
         }
+        if (operationEpoch != presentationEpoch)
+            return NavigationHelperResult.failure("STALE_PRESENTATION", "before shell fallback");
         NavigationHelperResult install = ensureInstalled();
         if (!install.success) return install;
 
@@ -158,6 +187,8 @@ final class NavigationRootHelper {
         long phaseStart = android.os.SystemClock.elapsedRealtime();
         ProcessResult result;
         try {
+            if (operationEpoch != presentationEpoch)
+                return NavigationHelperResult.failure("STALE_PRESENTATION", "before shell dispatch");
             result = executeRoot(command.toString(), budget);
         } finally {
             releaseAutomaticLaunchClaim();

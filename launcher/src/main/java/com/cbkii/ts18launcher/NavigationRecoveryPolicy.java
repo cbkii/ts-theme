@@ -7,12 +7,19 @@ final class NavigationRecoveryPolicy {
     private long startedAt = -1L;
     private int attempts;
     private int bootstrapObservations;
+    private boolean splashFocusRequested;
 
-    void reset() { startedAt = -1L; attempts = 0; bootstrapObservations = 0; }
+    void reset() { startedAt = -1L; attempts = 0; bootstrapObservations = 0; splashFocusRequested = false; }
     void start(long now) { if (startedAt < 0L) startedAt = now; }
     long deadline(long now) { start(now); return startedAt + BUDGET_MS; }
     boolean expired(long now) { return startedAt >= 0L && now >= startedAt + BUDGET_MS; }
-    int observations() { return attempts; }
+    int observations() { return attempts + bootstrapObservations; }
+
+    boolean claimSplashFocus() {
+        if (splashFocusRequested) return false;
+        splashFocusRequested = true;
+        return true;
+    }
 
     long nextDelay(String code, long now) {
         // A verified existing bootstrap task is an acknowledged setup phase, not

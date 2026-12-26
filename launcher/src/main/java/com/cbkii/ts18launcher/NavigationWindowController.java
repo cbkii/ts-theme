@@ -146,6 +146,12 @@ final class NavigationWindowController {
             updateColdPolicy();
             return;
         }
+        // Once input cancels setup observation, there is no timer left to change
+        // the panel. Keep its compact Retry action and the accepted task identity.
+        if (observationOnly && "BOOTSTRAP_PENDING".equals(lastHelperCode)
+                && desiredPresentation == Presentation.COMPACT_HOME && !fullscreenGoal
+                && uiState.canPresentNavigation() && !isFailureLatched())
+            panel.showStarting("Maps", "Map start paused · Tap to resume");
         desire(Presentation.BACKGROUND_FULLSCREEN);
         cancelRecovery();
         if (activeOperationId == 0) {
@@ -323,6 +329,9 @@ final class NavigationWindowController {
                 observationOnly = true;
                 needsPresentation = false;
             }
+            boolean rendererArrived = snapshot.providerAvailable && snapshot.rendererReady
+                    && snapshot.task > 0 && snapshot.task == activeTaskId
+                    && (!compactSnapshot.rendererReady || compactSnapshot.task != snapshot.task || changedHost);
             boolean discoveryChanged = compactSnapshot.task != snapshot.task
                     || compactSnapshot.providerAvailable != snapshot.providerAvailable;
             compactSnapshot = snapshot;
@@ -359,7 +368,16 @@ final class NavigationWindowController {
                     needsPresentation = false;
                 }
             }
-            if (state != State.DESTROYED && uiState.canPresentNavigation() && state != State.WINDOWED)
+            // A matching peer can finish startup between observations. Bring the
+            // scheduled read forward, including when our own N2 entry covers HOME.
+            // Status, task geometry and renderer freshness still decide readiness.
+            boolean wakeBootstrap = rendererArrived && observationOnly && recoveryCallback != null
+                    && "BOOTSTRAP_PENDING".equals(lastHelperCode) && !fullscreenGoal
+                    && desiredPresentation == Presentation.COMPACT_HOME && !automaticColdYielded
+                    && startupPresentationLease == null && !startupPresentationDeferred
+                    && (uiState.canPresentNavigation() || normalBootstrapInFlight);
+            if (wakeBootstrap) cancelRecovery();
+            if (state != State.DESTROYED && state != State.WINDOWED && (uiState.canPresentNavigation() || wakeBootstrap))
                 reconcile(false);
         });
         panel.setBoundsListener(this::onBoundsChanged);
@@ -390,12 +408,14 @@ final class NavigationWindowController {
             if (desiredPresentation != Presentation.COMPACT_HOME) desire(Presentation.COMPACT_HOME);
             fullscreenGoal = false; fullscreenRequested = false; pendingFullscreenLocation = null;
             if (newHome) {
+                boolean yieldedIdle = automaticColdYielded && state == State.SUSPENDED
+                        && recoveryCallback == null && pendingExplicitRequest == 0;
                 clearAutomaticColdYield(explicitHome ? "explicit-home" : "home-return");
                 startupDiscoveryPerformed = false;
                 consentRefreshUsed = false; refusedConsentExpiry = -1L;
-                // singleTask HOME delivery need not stop/start this Activity. Only reset
-                // a completed failure. Outstanding work keeps its existing deadline.
-                if (explicitHome && state == State.FAILED && activeOperationId == 0) {
+                // singleTask HOME need not stop/start the Activity. A completed
+                // failure or cancelled wait can be old. Keep any live work bounded.
+                if (explicitHome && activeOperationId == 0 && (state == State.FAILED || yieldedIdle)) {
                     cancelRecovery();
                     recovery.reset(); clearFailureLatch(); repairedObservation = "";
                     needsValidation = true; needsPresentation = true;
@@ -687,7 +707,8 @@ final class NavigationWindowController {
         ensureNativeBackend();
         final String pkg = selectedPackage();
         int operation = beginOperation(); if (operation == 0) return;
-        backend.status(pkg, activeTaskId, result -> {
+        final int expectedTask = activeTaskId;
+        backend.status(pkg, expectedTask, result -> {
             if (!finishOperation(operation, result, pkg)) return;
             retainObservedTask(result, pkg);
             if ("TASK_NOT_FOUND".equals(result.code)) {
@@ -707,6 +728,7 @@ final class NavigationWindowController {
                     && NavigationTaskStage.USER_ACTIVITY.equals(NavigationTaskStage.of(result.component))) {
                 holdForUserActivity(pkg, result.taskId); drainPendingWork(); return;
             }
+            if (tryResumeHiddenSplash(pkg, expectedTask, result)) return;
             if (!acceptIdentity(result, pkg, 0) || (NavigationProvider.ORGANIC_MAPS_INCAR.equals(pkg)
                     && !result.component.endsWith("/app.organicmaps.MwmActivity"))) {
                 scheduleRecovery(pkg, result.success ? "BOOTSTRAP_PENDING" : result.code);
@@ -744,6 +766,36 @@ final class NavigationWindowController {
             if (fullscreenGoal) openFullscreenNow(pkg, pendingFullscreenLocation);
             else reconcile(false);
         });
+    }
+
+    private boolean tryResumeHiddenSplash(String pkg, int expectedTask, NavigationHelperResult observed) {
+        // InCar defers core handoff while Splash is stopped. Waiting for MwmActivity
+        // in that state can never restore the map. Observe once before this action.
+        if (expectedTask <= 0 || !NavigationProvider.ORGANIC_MAPS_INCAR.equals(pkg)
+                || !acceptIdentity(observed, pkg, expectedTask) || !"STATUS".equals(observed.code)
+                || observed.displayId != 0 || observed.stackId < 0 || observed.windowingMode != 5
+                || observed.windowVisible != 0 || !NavigationTaskStage.isSplash(observed.component)
+                || bounds == null || !bounds.toString().equals(observed.bounds)
+                || !"N2".equals(TestingProfiles.navigation(activity)) || fullscreenGoal
+                || desiredPresentation != Presentation.COMPACT_HOME || automaticColdYielded
+                || homeStopped || !uiState.canPresentNavigation() || !activity.hasWindowFocus()
+                || startupPresentationDeferred || startupPresentationLease != null
+                || !CompactStartupClient.automaticAllowed(activity)
+                || (!explicitRequestActive() && !compactSnapshot.allowsAutomatic(SystemClock.elapsedRealtime()))
+                || !recovery.claimSplashFocus()) return false;
+        int operation = beginOperation();
+        if (operation == 0) return true;
+        consumeExplicitDispatch(operation);
+        backend.resumeSplash(pkg, bounds, expectedTask, observed.stackId,
+                activity.getPackageName(), activity.getTaskId(), result -> {
+            if (!finishOperation(operation, result, pkg)) return;
+            Log.i(TAG, "hidden splash continuation task=" + expectedTask + " result=" + result.code);
+            // Even a confirmed focus is not map readiness. The next independent
+            // status owns task identity, then the ordinary renderer check runs.
+            scheduleRecovery(pkg, "BOOTSTRAP_PENDING");
+            drainPendingWork();
+        });
+        return true;
     }
 
     private void adoptAuthority(String mode, String packageName) {
@@ -1140,10 +1192,15 @@ final class NavigationWindowController {
         };
         recoveryCallback = followup;
         activity.getWindow().getDecorView().postDelayed(followup, delay);
-        if (uiState.canPresentNavigation())
-            panel.showFailure("Recovering navigation · " + code + " · observation " + recovery.observations(),
-                    this::retry, () -> openNormally(null));
-        Log.i(TAG, "recovery code=" + code + " delayMs=" + delay + " task=" + activeTaskId
+        if (uiState.canPresentNavigation()) {
+            if ("BOOTSTRAP_PENDING".equals(code))
+                panel.showStarting("Maps", "Starting Maps…");
+            else
+                panel.showFailure("Recovering navigation · " + code + " · observation " + recovery.observations(),
+                        this::retry, () -> openNormally(null));
+        }
+        Log.i(TAG, "recovery code=" + code + " observation=" + recovery.observations()
+                + " delayMs=" + delay + " task=" + activeTaskId
                 + " generation=" + generation + " attempt=" + nextTransactionId);
         return true;
     }
@@ -1309,7 +1366,12 @@ final class NavigationWindowController {
                 + " generation=" + failureGeneration);
     }
     private boolean isFailureLatched() { return failureGeneration == authorityGeneration && failurePackage.equals(configuredPackage) && failureMode.equals(configuredMode); }
-    private void showLatchedFailure() { if (uiState.canPresentNavigation()) panel.showFailure("Navigation unavailable · " + failureDetail + " · observation " + recovery.observations(), this::retry, () -> openNormally(null)); }
+    private void showLatchedFailure() {
+        if (!uiState.canPresentNavigation()) return;
+        String detail = "BOOTSTRAP_PENDING".equals(failureDetail) ? "Maps didn’t finish starting"
+                : "Navigation unavailable · " + failureDetail + " · observation " + recovery.observations();
+        panel.showFailure(detail, this::retry, () -> openNormally(null));
+    }
     private void clearFailureLatch() { failureGeneration = -1; failurePackage = ""; failureMode = ""; failureDetail = ""; }
     private void retry() {
         if (state == State.DESTROYED) return;

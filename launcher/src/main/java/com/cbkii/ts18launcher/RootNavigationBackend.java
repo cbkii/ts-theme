@@ -99,6 +99,15 @@ abstract class RootNavigationBackend implements NavigationSurfaceBackend {
                         Integer.toString(taskId), homePackage, Integer.toString(homeTaskId))), callback);
     }
 
+    @Override public void resumeSplash(String packageName, NavigationWindowBounds bounds, int taskId, int stackId,
+            String homePackage, int homeTaskId, Callback callback) {
+        // Focus is a single operation. Even a lost receipt only permits subsequent observation.
+        submit(() -> helper.run("resume-splash", packageName,
+                Integer.toString(bounds.left), Integer.toString(bounds.top),
+                Integer.toString(bounds.right), Integer.toString(bounds.bottom),
+                Integer.toString(taskId), homePackage, Integer.toString(homeTaskId), Integer.toString(stackId)), callback);
+    }
+
     @Override public void status(String packageName, int taskId, Callback callback) {
         submit(() -> retryKnownTaskMiss(packageName, taskId, "status",
                 () -> helper.run("status", packageName, taskHint(taskId))), callback);
@@ -272,14 +281,16 @@ abstract class RootNavigationBackend implements NavigationSurfaceBackend {
         }
         final long deadline = requestedDeadline > 0L ? requestedDeadline
                 : android.os.SystemClock.elapsedRealtime() + 12000L;
+        final long epoch = helper.presentationEpoch();
         executor.execute(() -> {
             runningDeadline = deadline;
-            helper.setDeadline(deadline);
             NavigationHelperResult result;
             try {
-                result = destroyed || remaining() < 1500L
-                        ? NavigationHelperResult.failure("ACTION_TIMEOUT", "before backend admission")
-                        : operation.run();
+                if (destroyed || remaining() < 1500L)
+                    result = NavigationHelperResult.failure("ACTION_TIMEOUT", "before backend admission");
+                else if (!helper.beginOperation(deadline, epoch))
+                    result = NavigationHelperResult.failure("STALE_PRESENTATION", "before backend admission");
+                else result = operation.run();
                 if (remaining() == 0L) result = NavigationHelperResult.withCode(result, "ACTION_TIMEOUT", "backend deadline");
             } catch (RuntimeException e) {
                 result = NavigationHelperResult.failure("BACKEND_EXCEPTION",
