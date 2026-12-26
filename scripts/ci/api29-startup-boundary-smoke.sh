@@ -153,7 +153,23 @@ assert_launcher_focus() {
   echo "F01: launcher input focus unavailable: $focus" >&2
   return 1
 }
+# Establish a returning-user process for F01. On a clean AVD the delayed first-run
+# offer can take focus between the last dumpsys and F1. Let the actual app record
+# its offer in a separate process. Never inject a dismissal or edit preferences.
+setup_offered() {
+  adb shell run-as com.cbkii.ts18launcher cat shared_prefs/setup.xml 2>/dev/null |
+    grep -F 'name="offered_v1" value="true"' >/dev/null
+}
 adb shell am force-stop app.organicmaps.incar
+if ! setup_offered; then
+  adb shell am force-stop com.cbkii.ts18launcher
+  adb shell am start -W -n com.cbkii.ts18launcher/.LauncherActivity > "$proof/first-run.txt"
+  for _ in $(seq 1 40); do
+    setup_offered && break
+    sleep 0.2
+  done
+  setup_offered || { echo 'F01: first-run offer never persisted on the disposable AVD.' >&2; exit 1; }
+fi
 adb shell am force-stop com.cbkii.ts18launcher
 adb shell am start -W -n com.cbkii.ts18launcher/.LauncherActivity > "$proof/input-boundary.txt"
 input_pid=$(launcher_pid)

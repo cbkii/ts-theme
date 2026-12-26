@@ -78,6 +78,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     private StartupReadinessLoader readinessLoader;
     private StartupReadinessCoordinator.LoaderUi loaderUi;
     private boolean launchedAsHome;
+    private boolean setupDeferred;
     private boolean styledMediaRadioActive, styledMediaRadioOnRight;
     private String styledMediaMode, styledMediaAccent;
     private Configuration styledMediaConfiguration;
@@ -205,6 +206,8 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
                     && LauncherPrefs.packageFor(this, LauncherPrefs.KEY_RADIO).isEmpty()
                     && LauncherPrefs.packageFor(this, LauncherPrefs.KEY_NAV).isEmpty()) {
                 root.postDelayed(() -> {
+                    // Regaining focus does not make an interrupted first frame a fresh launch.
+                    if (setupDeferred) return;
                     if (!isFinishing() && hasWindowFocus()) SetupActivity.offerOnce(this);
                 }, 1500L);
             }
@@ -302,6 +305,11 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         updateLabels();
     }
 
+    @Override protected void onPause() {
+        setupDeferred = true;
+        super.onPause();
+    }
+
     @Override protected void onStop() {
         if (root == null) { super.onStop(); return; }
         AppCatalog.get(this).unsubscribe(catalogChanged);
@@ -324,22 +332,28 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     // Activity.performUserLeaving also invokes onUserInteraction on API29. An internal
     // prepare-only Activity or automatic map launch must not masquerade as physical input.
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
-        if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN)
+        if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+            setupDeferred = true;
             StartupReadinessCoordinator.get(this).noteUserInteraction("touch");
+        }
         return super.dispatchTouchEvent(event);
     }
 
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
-        if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+        if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            setupDeferred = true;
             StartupReadinessCoordinator.get(this).noteUserInteraction("key:" + event.getKeyCode());
+        }
         return super.dispatchKeyEvent(event);
     }
 
     @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
         int action = event.getActionMasked();
         if (action == android.view.MotionEvent.ACTION_SCROLL
-                || action == android.view.MotionEvent.ACTION_BUTTON_PRESS)
+                || action == android.view.MotionEvent.ACTION_BUTTON_PRESS) {
+            setupDeferred = true;
             StartupReadinessCoordinator.get(this).noteUserInteraction("generic-motion");
+        }
         return super.dispatchGenericMotionEvent(event);
     }
 
@@ -356,6 +370,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     }
 
     @Override public void onBackPressed() {
+        setupDeferred = true;
         StartupReadinessCoordinator.get(this).noteUserInteraction("back");
         if (StartupReadinessCoordinator.get(this).dismissLoader()) return;
         if (appDrawerPanel != null && appDrawerPanel.isOpen()) { appDrawerPanel.hidePanel(); return; }
