@@ -64,16 +64,22 @@ else
   echo 'BLOCKED: cannot establish prior overlay app-op.' >&2
   exit 2
 fi
-restore_overlay_appop() {
+restore_emulator_state() {
   local result=$?
   trap - EXIT
+  if [[ -n ${previous_home:-} ]]; then
+    adb shell cmd package set-home-activity --user 0 "$previous_home" || result=1
+    adb shell pm default-state --user 0 "$alias_component" || result=1
+    [[ $(resolve_home) == "$previous_home" ]] || result=1
+  fi
   if ! adb shell appops set com.cbkii.ts18launcher SYSTEM_ALERT_WINDOW "$previous_overlay"; then
     echo 'Failed to restore prior overlay app-op.' >&2
     result=1
   fi
   exit "$result"
 }
-trap restore_overlay_appop EXIT
+previous_home=''
+trap restore_emulator_state EXIT
 adb shell appops set com.cbkii.ts18launcher SYSTEM_ALERT_WINDOW allow
 adb shell am instrument -w -e readiness_overlay 1 \
   com.cbkii.ts18launcher.test/com.cbkii.ts18launcher.MediaSessionApi29Instrumentation | \
@@ -178,5 +184,40 @@ if [[ $(first_input "$input_pid") != 1 || $(launcher_pid) != "$input_pid" ]]; th
 fi
 adb shell logcat -d --pid="$input_pid" -s 'TS18Startup:I' 'TS18Media:I' >> "$proof/input-boundary.txt"
 printf 'PASS API29 user-leaving launches are not input; key dispatch is\n' | tee -a "$proof/input-boundary.txt"
+# Only the disposable Validate AVD may exercise the HOME role. The TS18's selected
+# alias and the ordinary app entry share a singleTask target. A successful start
+# receipt alone did not prove the dashboard survived delivery of its own intent.
+if [[ ${GITHUB_ACTIONS:-} == true && ${ANDROID_AVD_HOME:-} == "${RUNNER_TEMP:?}/startup-avd" ]]; then
+  resolve_home() {
+    adb shell cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN \
+      -c android.intent.category.HOME | tr -d '\r' | tail -1
+  }
+  original=$(resolve_home)
+  [[ $original == */* && $original != android/* ]]
+  alias_component=com.cbkii.ts18launcher/.HomeAlias
+  previous_home=$original
+  adb shell am start -W -a android.settings.SETTINGS > "$proof/home-reentry.txt"
+  adb shell am force-stop com.cbkii.ts18launcher
+  adb shell pm enable --user 0 "$alias_component"
+  adb shell cmd package set-home-activity --user 0 "$alias_component"
+  [[ $(resolve_home) == "$alias_component" ]]
+  adb shell am start -W -f 0x10000000 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+    -n com.cbkii.ts18launcher/.LauncherActivity >> "$proof/home-reentry.txt"
+  assert_launcher_focus
+  entry_pid=$(launcher_pid)
+  [[ $entry_pid =~ ^[0-9]+$ ]]
+  observe observe | tee "$proof/direct-entry.txt"
+  grep -Eq 'OK code=FOREGROUND .*component=com.cbkii.ts18launcher/com.cbkii.ts18launcher.LauncherActivity' "$proof/direct-entry.txt"
+  adb shell am start -W -f 0x10000000 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+    -n "$alias_component" >> "$proof/home-reentry.txt"
+  observe observe | tee "$proof/alias-entry.txt"
+  grep -Eq 'OK code=FOREGROUND .*component=com.cbkii.ts18launcher/com.cbkii.ts18launcher.(LauncherActivity|HomeAlias)' "$proof/alias-entry.txt"
+  entry_task=$(grep -Eo 'task=[1-9][0-9]*' "$proof/direct-entry.txt")
+  [[ $(grep -Eo 'task=[1-9][0-9]*' "$proof/alias-entry.txt") == "$entry_task" ]]
+  [[ $(launcher_pid) == "$entry_pid" && $(resolve_home) == "$alias_component" ]]
+  adb shell logcat -d --pid="$entry_pid" -s 'TS18Startup:I' >> "$proof/home-reentry.txt"
+  grep -Fq 'phase=home.first_draw ' "$proof/home-reentry.txt"
+  echo 'PASS API29 default HOME survives cold app entry and warm alias delivery'
+fi
 adb shell logcat -d -v brief -s 'TS18Nav:*' > "$proof/probe-log.txt"
 printf 'PASS real API29 broker/dumpsys/HOME/foreign ownership/cold consent/untrusted peer/MediaSession IPC/M2 browser IPC/input boundary\n'

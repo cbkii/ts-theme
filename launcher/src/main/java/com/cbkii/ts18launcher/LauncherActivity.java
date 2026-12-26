@@ -76,7 +76,6 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     private StartupReadinessLoader readinessLoader;
     private StartupReadinessCoordinator.LoaderUi loaderUi;
     private boolean launchedAsHome;
-    private boolean redirectingToHome;
     private boolean mediaStatusActive;
     private android.widget.Toast mediaCommandToast;
     private int mediaStatusGeneration;
@@ -97,7 +96,9 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         StartupTimeline.mark("home.create");
         setTheme(AutomotiveUi.activityTheme(this));
         super.onCreate(state);
-        if (redirectToCanonicalHome()) return;
+        // HomeAlias targets this singleTask Activity. Launching the alias from here can
+        // deliver onNewIntent to this very instance. Finishing it would remove the only
+        // dashboard. Both entries already have the same layout and task checks.
         launchedAsHome = getIntent() != null && getIntent().hasCategory(Intent.CATEGORY_HOME);
         mediaSelection = new MediaSelection(LauncherPrefs.lastSource(this));
         appearanceController = new AppearanceController(this, mode -> applyAppearance());
@@ -210,7 +211,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (redirectingToHome || root == null) return;
+        if (root == null) return;
         launchedAsHome = intent != null && intent.hasCategory(Intent.CATEGORY_HOME);
         if (launchedAsHome) {
             StartupReadinessCoordinator.get(this).dismissLoader();
@@ -227,7 +228,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
 
     @Override protected void onResume() {
         super.onResume();
-        if (redirectingToHome || root == null) return;
+        if (root == null) return;
         ProcessMediaSessionMonitor.refresh(this);
         mediaFacade().refresh();
         scheduleMediaReadiness();
@@ -235,15 +236,16 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) StartupTimeline.mark("home.focus");
-        if (hasFocus && !redirectingToHome)
+        if (hasFocus) {
+            StartupTimeline.mark("home.focus");
             StartupReadinessCoordinator.get(this).onHomePresentationAvailable(this);
-        if (hasFocus && navigationWindowController != null) navigationWindowController.onHomeFocusAvailable();
+            if (navigationWindowController != null) navigationWindowController.onHomeFocusAvailable();
+        }
         if (!hasFocus && navigationWindowController != null
                 && (readinessLoader == null || !readinessLoader.ownsMask()))
             navigationWindowController.onHomeFocusLost();
         if (root != null && hasFocus) scheduleGeometry();
-        if (root != null && hasFocus && !redirectingToHome
+        if (root != null && hasFocus
                 && (launchedAsHome || HomeMode.isDefaultHome(this))) {
             ProcessMediaSessionMonitor.refresh(this);
             scheduleMediaReadiness();
@@ -274,7 +276,6 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
 
     @Override protected void onStart() {
         super.onStart();
-        if (redirectingToHome || redirectToCanonicalHome()) return;
         AppCatalog.get(this).subscribe(catalogChanged);
         reconcileMediaConfiguration();
         mediaSelection.select(LauncherPrefs.lastSource(this));
@@ -707,7 +708,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     private void updateNavigationSurface() { updateNavigationSurface(false); }
 
     private void updateNavigationSurface(boolean explicitHome) {
-        if (redirectingToHome || isFinishing()) return;
+        if (isFinishing()) return;
         nativeNavigationPanel.setVisibility(View.VISIBLE);
         if (appDrawerPanel != null && appDrawerPanel.isOpen()) {
             navigationWindowController.onLauncherOverlayOpened();
@@ -924,23 +925,6 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
         };
         navigationWindowController.openLauncherOverlay(show);
-    }
-
-    private boolean redirectToCanonicalHome() {
-        if (getComponentName().getClassName().endsWith(".HomeAlias")
-                || !HomeMode.isDefaultHome(this)) return false;
-        try {
-            startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                    .setClassName(this, getPackageName() + ".HomeAlias")
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
-            redirectingToHome = true;
-            if (navigationWindowController != null) navigationWindowController.destroy();
-            finish();
-            return true;
-        } catch (RuntimeException e) {
-            android.util.Log.w("TS18Nav", "HOME redirect unavailable", e);
-            return false;
-        }
     }
 
     @Override public void onMediaStateChanged(MediaListenerService.Snapshot genericMedia,
