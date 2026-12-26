@@ -27,10 +27,52 @@ public class Harness {
 static class Clock implements DirectSourceEngine.Clock {long now=100;List<Runnable> timers=new ArrayList<>();public long nowMs(){return now;}public Object schedule(long d,Runnable r){timers.add(r);return r;}public void cancel(Object o){timers.remove(o);}void expire(){now+=20000;for(Runnable r:new ArrayList<>(timers)){timers.remove(r);r.run();}}}
 static class Transport implements DirectSourceEngine.Transport {List<DirectOperation> sent=new ArrayList<>();long deadline;boolean accept=true;public boolean dispatch(Object t,DirectOperation o){sent.add(o);return accept;}public boolean dispatchDeadline(Object t,long d){deadline=d;return dispatch(t,DirectOperation.PLAY);}}
 static class Starter implements DirectSourceEngine.Starter {int starts;boolean passive=true;public boolean canStart(String p){return true;}public boolean canPreparePassive(String p){return passive;}public void start(Object o,String p){starts++;}public void abandon(Object o,String p){}public void release(Object o,String p){}}
-static class Rig {Clock c=new Clock();Transport t=new Transport();Starter s=new Starter();List<MediaCommandResult> results=new ArrayList<>();String pkg;DirectSourceEngine e;Rig(String p){this(p,true);}Rig(String p,boolean withStarter){this(p,withStarter,MediaSourceKey.MUSIC);}Rig(String p,boolean withStarter,MediaSourceKey key){pkg=p;e=new DirectSourceEngine(key,t,c,new DirectSourceEngine.Labels(){public String sourceLabel(){return "Music";}public String appLabel(String p){return p;}},withStarter?s:null);e.attach(p);e.onSessions(false,Collections.emptyList());}SessionObservation state(long actions,boolean deadline,int nativeState,String item){return new SessionObservation("token",pkg,nativeState,actions,item,"cached title","",deadline,true);}void offer(SessionObservation x){e.onSessions(false,Collections.singletonList(x));}void tap(){e.command(pkg,MediaUserAction.PLAY_PAUSE,results::add);}}
+static class Rig {int labelReads;Clock c=new Clock();Transport t=new Transport();Starter s=new Starter();List<MediaCommandResult> results=new ArrayList<>();String pkg;DirectSourceEngine e;Rig(String p){this(p,true);}Rig(String p,boolean withStarter){this(p,withStarter,MediaSourceKey.MUSIC);}Rig(String p,boolean withStarter,MediaSourceKey key){pkg=p;e=new DirectSourceEngine(key,t,c,new DirectSourceEngine.Labels(){public String sourceLabel(){return "Music";}public String appLabel(String p){labelReads++;return p;}},withStarter?s:null);e.attach(p);e.onSessions(false,Collections.emptyList());}SessionObservation state(long actions,boolean deadline,int nativeState,String item){return new SessionObservation("token",pkg,nativeState,actions,item,"cached title","",deadline,true);}void offer(SessionObservation x){e.onSessions(false,Collections.singletonList(x));}void tap(){e.command(pkg,MediaUserAction.PLAY_PAUSE,results::add);}}
 static void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
 public static void main(String[] args){
 ActivityHarness.checkFallbacks();
+// A live session can stay PAUSED between dispatch and the first state change.
+// The second deliberate tap is already Pause during this interval.
+for(MediaSourceKey key: MediaSourceKey.values()){
+    boolean aux = key == MediaSourceKey.MUSIC;
+    Rig restoring = new Rig(aux ? "com.tw.media" : "com.navimods.radio", true, key);
+    List<MediaSourceState> changes = new ArrayList<>();
+    restoring.e.setListener(changes::add);
+    restoring.offer(restoring.state(6,aux,2,"saved"));
+    MediaSourceState prior = restoring.e.state();
+    changes.clear();
+    restoring.tap();
+    check(restoring.labelReads==0,"live success looked up an app label");
+    restoring.c.now += DirectSourceEngine.REPEAT_TAP_MS + 1;
+    check(restoring.e.resolvePrimary()==MediaUserAction.PAUSE,"deliberate tap no longer Pause");
+    check(changes.size()==1 && !prior.samePresentation(changes.get(0)),
+          key+" stayed on Play while a second tap would Pause");
+    check(!restoring.e.state().playing() && restoring.e.state().nativeState==2,"predicted playback");
+    restoring.e.onSessionChanged(restoring.state(6,aux,2,"saved"));
+    check(changes.size()==1,"duplicate paused snapshot republished");
+    restoring.c.expire();
+    check(changes.size()==2 && prior.samePresentation(changes.get(1)),"pending indicator stuck after timeout");
+    check(restoring.t.sent.equals(List.of(DirectOperation.PLAY)),"transport replayed");
+
+    Rig late = new Rig(restoring.pkg, true, key);
+    late.offer(late.state(0,aux,0,"saved"));
+    late.tap();
+    check(late.e.state().starting && !late.e.state().playDispatched,"predicted dispatch");
+    late.e.onSessionChanged(late.state(6,aux,2,"saved"));
+    check(!late.e.state().starting && late.e.state().playDispatched,"lost pending Play");
+    late.e.onSessionChanged(late.state(6,aux,3,"saved"));
+    check(!late.e.state().playDispatched && late.e.state().playing(),"stuck after confirmation");
+    check(late.t.sent.equals(List.of(DirectOperation.PLAY)),"late capability replayed Play");
+
+    Rig cancel = new Rig(restoring.pkg, true, key);
+    cancel.offer(cancel.state(6,aux,2,"saved"));
+    cancel.tap();
+    cancel.c.now += DirectSourceEngine.REPEAT_TAP_MS + 1;
+    cancel.tap();
+    check(!cancel.e.state().playDispatched && cancel.t.sent.equals(
+            List.of(DirectOperation.PLAY,DirectOperation.PAUSE)),"stuck after deliberate Pause");
+}
+
 // The stock tuner is session-only even if a new firmware or another resolver
 // advertises a service. No cold bind, passive PREPARE or reconnect is safe.
 Rig stock=new Rig("com.tw.radio",true,MediaSourceKey.RADIO);

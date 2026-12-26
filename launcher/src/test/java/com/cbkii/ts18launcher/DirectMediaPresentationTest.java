@@ -23,6 +23,20 @@ public class DirectMediaPresentationTest {
         assertFalse(DirectMediaPresentation.playPauseEnabled(live(PlaybackState.STATE_PLAYING, PlaybackState.ACTION_PLAY)));
         assertTrue(DirectMediaPresentation.playPauseEnabled(live(PlaybackState.STATE_BUFFERING, PlaybackState.ACTION_PAUSE)));
     }
+    @Test public void pendingPlayRequiresPauseCapabilityForTheNextTap() {
+        MediaSourceState playOnly = pending(PlaybackState.ACTION_PLAY);
+        assertFalse(playOnly.playing());
+        assertFalse(DirectMediaPresentation.playPauseEnabled(playOnly));
+        assertTrue(DirectMediaPresentation.playPauseEnabled(pending(PlaybackState.ACTION_PAUSE)));
+        assertTrue(DirectMediaPresentation.playPauseEnabled(pending(PlaybackState.ACTION_PLAY_PAUSE)));
+    }
+
+    private MediaSourceState pending(long actions) {
+        return MediaSourceState.directLive(MediaSourceKey.MUSIC, "com.tw.media",
+                PlaybackState.STATE_PAUSED, actions, "token", "track", "Title", "Artist",
+                1L, false, false, true);
+    }
+
     @Test public void subtitleChangeIsAlreadyAPresentationChange() {
         MediaSourceState before = live(PlaybackState.STATE_PAUSED, PlaybackState.ACTION_PLAY);
         MediaSourceState after = new MediaSourceState(before.key, before.engine, before.packageName,

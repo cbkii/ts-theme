@@ -21,6 +21,7 @@
     <string name="media_source_music">Music</string>
     <string name="media_source_radio">Radio</string>
     <string name="media_playing_pause">%1$s playing. Pause</string>
+    <string name="media_play_requested">%1$s. Waiting for playback</string>
     <string name="media_play_available">%1$s. Play</string>
     <string name="media_paused_play">%1$s paused or stopped. Play</string>
     <string name="media_buffering_pause">%1$s buffering. Pause loading playback</string>

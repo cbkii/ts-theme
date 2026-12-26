@@ -24,6 +24,8 @@ final class DirectMediaPresentation {
 
     static boolean playPauseEnabled(MediaSourceState state) {
         if (state == null) return false;
+        if (state.playDispatched)
+            return MediaCommandPolicy.supports(MediaCommandPolicy.Desired.PAUSE, state.actions);
         if (state.startable || state.starting || state.preparing) return true;
         if (!state.live()) return false;
         // A newly offered session may still be publishing its actions. Keep the first Play

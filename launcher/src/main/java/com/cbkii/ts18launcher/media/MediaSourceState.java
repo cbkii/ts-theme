@@ -47,6 +47,8 @@ public final class MediaSourceState {
     public final boolean startable;
     /** A Play tap is waiting for the source to publish its session. */
     public final boolean starting;
+    /** Play has left HOME but the same live session has not yet confirmed playback. */
+    public final boolean playDispatched;
     /** Passive readiness: the source is being asked, without playing, to load its queue. */
     public final boolean preparing;
 
@@ -55,13 +57,24 @@ public final class MediaSourceState {
                             Object sessionIdentity, String itemId, String title, String subtitle,
                             long generation) {
         this(key, engine, packageName, availability, nativeState, actions, sessionIdentity, itemId,
-                title, subtitle, generation, false, false, false);
+                title, subtitle, generation, false, false, false, false);
+    }
+
+    /** Direct session updates are frequent. Snapshot the observation and its request in one allocation. */
+    public static MediaSourceState directLive(MediaSourceKey key, String packageName, int nativeState,
+                                               long actions, Object sessionIdentity, String itemId,
+                                               String title, String subtitle, long generation,
+                                               boolean starting, boolean preparing, boolean playDispatched) {
+        return new MediaSourceState(key, MediaEngine.DIRECT, packageName, Availability.LIVE,
+                nativeState, actions, sessionIdentity, itemId, title, subtitle, generation,
+                false, starting, preparing, playDispatched);
     }
 
     private MediaSourceState(MediaSourceKey key, MediaEngine engine, String packageName,
                              Availability availability, int nativeState, long actions,
                              Object sessionIdentity, String itemId, String title, String subtitle,
-                             long generation, boolean startable, boolean starting, boolean preparing) {
+                             long generation, boolean startable, boolean starting, boolean preparing,
+                             boolean playDispatched) {
         this.key = key;
         this.engine = engine;
         this.packageName = packageName == null ? "" : packageName;
@@ -77,6 +90,7 @@ public final class MediaSourceState {
                 || availability == Availability.CONNECTION_FAILED || availability == Availability.SERVICE_UNAVAILABLE;
         this.startable = absent && startable;
         this.starting = (absent || availability == Availability.LIVE) && starting;
+        this.playDispatched = live() && !this.starting && !playing() && playDispatched;
         this.preparing = (absent || availability == Availability.LIVE) && preparing && !this.starting;
     }
 
@@ -87,7 +101,7 @@ public final class MediaSourceState {
 
     public MediaSourceState withStart(boolean canStart, boolean inProgress, boolean preparingNow) {
         return new MediaSourceState(key, engine, packageName, availability, nativeState, actions,
-                sessionIdentity, itemId, title, subtitle, generation, canStart, inProgress, preparingNow);
+                sessionIdentity, itemId, title, subtitle, generation, canStart, inProgress, preparingNow, playDispatched);
     }
 
     public static MediaSourceState unavailable(MediaSourceKey key, MediaEngine engine,
@@ -119,7 +133,7 @@ public final class MediaSourceState {
                 && availability == other.availability && nativeState == other.nativeState
                 && actions == other.actions && packageName.equals(other.packageName)
                 && startable == other.startable && starting == other.starting
-                && preparing == other.preparing
+                && preparing == other.preparing && playDispatched == other.playDispatched
                 && itemId.equals(other.itemId) && title.equals(other.title)
                 && subtitle.equals(other.subtitle)
                 && (sessionIdentity == null ? other.sessionIdentity == null

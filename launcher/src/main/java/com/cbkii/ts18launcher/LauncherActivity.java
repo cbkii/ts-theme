@@ -851,6 +851,13 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
             String sourceName = getString(key == MediaSourceKey.RADIO
                     ? R.string.media_source_radio : R.string.media_source_music);
             if (state.live()) {
+                // A session may still say PAUSED or NONE while a bounded Play restores its queue.
+                // Keep native buffering/connecting feedback and never predict PLAYING.
+                if ((state.starting || state.playDispatched) && !MediaCommandPolicy.usesPauseAction(state.nativeState)) {
+                    setPlaybackIcon(button, R.drawable.ic_media_connecting);
+                    button.setContentDescription(getString(R.string.media_play_requested, sourceName));
+                    continue;
+                }
                 boolean firstPlay = state.nativeState == android.media.session.PlaybackState.STATE_NONE
                         && (state.actions & (android.media.session.PlaybackState.ACTION_PLAY
                             | android.media.session.PlaybackState.ACTION_PLAY_PAUSE)) != 0L;

@@ -291,10 +291,10 @@ public final class DirectSourceEngine {
             return MediaSourceState.unavailable(key, MediaEngine.DIRECT, packageName, availability, generation)
                     .withStart(startable(), pendingStart != null, pendingPrepare != null);
         }
-        MediaSourceState live = new MediaSourceState(key, MediaEngine.DIRECT, packageName, availability,
-                current.nativeState, current.actions,
-                current.token, current.itemId, current.title, current.subtitle, generation);
-        return live.withStart(false, pendingStart != null, pendingPrepare != null);
+        return MediaSourceState.directLive(key, packageName, current.nativeState, current.actions,
+                current.token, current.itemId, current.title, current.subtitle, generation,
+                pendingStart != null, pendingPrepare != null,
+                pendingToggle != null && pendingToggle.operation == DirectOperation.PLAY);
     }
 
     public boolean playing(String expectedPackage) {
@@ -373,6 +373,7 @@ public final class DirectSourceEngine {
             }
             finish(pendingToggle, new MediaCommandResult(MediaCommandResult.Outcome.SENT_UNCONFIRMED,
                     "Superseded by a new playback direction", false, true));
+            if (attached && operation == DirectOperation.PAUSE) publish();
         }
         if (operation == DirectOperation.PLAY && (pendingStart != null
                 || !canDispatchPlay())) {
@@ -404,6 +405,7 @@ public final class DirectSourceEngine {
                 : operation == DirectOperation.PAUSE ? PAUSE_ACK_MS : SKIP_OBSERVE_MS;
         pending.timer = clock.schedule(Math.min(window, Math.max(1L, deadlineElapsedMs - clock.nowMs())),
                 () -> onDeadline(pending));
+        if (operation == DirectOperation.PLAY) publish();
     }
 
     /** Cancel only an undispatched user Play; keep healthy browser/session observation intact. */
@@ -469,8 +471,9 @@ public final class DirectSourceEngine {
             // A different (or no) session: nothing in flight may be confirmed by it.
             generation++;
             clearHandoverPause();
-            failAllPending(MediaCommandResult.Outcome.SOURCE_LOST,
-                    labels.appLabel(packageName) + " session ended");
+            if (pendingToggle != null || !pendingSkips.isEmpty())
+                failAllPending(MediaCommandResult.Outcome.SOURCE_LOST,
+                        labels.appLabel(packageName) + " session ended");
             if (pendingPrepare != null && (pendingPrepare.token != null || pinnedToken != null)) cancelPrepare();
         }
         pinnedToken = nextToken;
@@ -805,6 +808,7 @@ public final class DirectSourceEngine {
         // Sent once and not confirmed in time. Truthful, and never a reason to send again.
         finish(pending, new MediaCommandResult(MediaCommandResult.Outcome.SENT_UNCONFIRMED, "",
                 false, true));
+        if (attached && pending.operation == DirectOperation.PLAY) publish();
     }
 
     private void finish(Pending pending, MediaCommandResult result) {
@@ -821,10 +825,12 @@ public final class DirectSourceEngine {
     }
 
     private MediaCommandResult unavailableResult() {
+        // App labels may need a PackageManager read. Successful live commands need no error text.
+        if (live()) return null;
         String app = labels.appLabel(packageName);
         switch (availability) {
             case LIVE:
-                return current == null ? failed(app + " has no active session") : null;
+                return failed(app + " has no active session");
             case UNCONFIGURED:
                 return failed("No " + labels.sourceLabel().toLowerCase(java.util.Locale.ROOT) + " app configured");
             case PERMISSION_NEEDED:
