@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.location.Location;
 import android.os.Bundle;
@@ -76,6 +77,9 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     private StartupReadinessLoader readinessLoader;
     private StartupReadinessCoordinator.LoaderUi loaderUi;
     private boolean launchedAsHome;
+    private boolean styledMediaRadioActive, styledMediaRadioOnRight;
+    private String styledMediaMode, styledMediaAccent;
+    private Configuration styledMediaConfiguration;
     private boolean mediaStatusActive;
     private android.widget.Toast mediaCommandToast;
     private int mediaStatusGeneration;
@@ -522,6 +526,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     }
 
     private void radioCommand(MediaListenerService.Command command) {
+        long deadline = android.os.SystemClock.elapsedRealtime() + TAP_BUDGET_MS;
         StartupReadinessCoordinator.get(this).noteUserInteraction("radio");
         reconcileMediaConfiguration();
         selectSource(MediaSelection.RADIO);
@@ -534,10 +539,11 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
             String musicPackage = musicControlPackage();
             if (!musicPackage.isEmpty()) mediaBootstrapper.pausePackage(musicPackage);
         }
-        runSourceCommand(MediaSourceKey.RADIO, "Radio", radioPackage, command);
+        runSourceCommand(MediaSourceKey.RADIO, "Radio", radioPackage, command, deadline);
     }
 
     private void musicCommand(MediaListenerService.Command command) {
+        long deadline = android.os.SystemClock.elapsedRealtime() + TAP_BUDGET_MS;
         StartupReadinessCoordinator.get(this).noteUserInteraction("music");
         reconcileMediaConfiguration();
         selectSource(MediaSelection.MUSIC);
@@ -549,7 +555,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
             String radioPackage = RadioProvider.resolvePackage(this);
             if (!radioPackage.isEmpty()) mediaBootstrapper.pausePackage(radioPackage);
         }
-        runSourceCommand(MediaSourceKey.MUSIC, "Music", musicPackage, command);
+        runSourceCommand(MediaSourceKey.MUSIC, "Music", musicPackage, command, deadline);
     }
 
     private MediaFeatureFacade mediaFacade() { return Ts18LauncherApplication.mediaFacade(this); }
@@ -567,17 +573,18 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     }
 
     private void runSourceCommand(MediaSourceKey key, String label, String packageName,
-                                  MediaListenerService.Command command) {
-        StartupReadinessCoordinator.get(this).onExplicitSource(packageName);
+                                  MediaListenerService.Command command, long deadline) {
         int generation = ++mediaStatusGeneration;
+        StartupReadinessCoordinator.get(this).onExplicitSource(packageName);
         directFailureKey = null;
         directFailureText = "";
         mediaStatusActive = true;
-        String appLabel = AppResolver.labelFor(this, packageName, label);
-        mediaText.setMetadata(command == MediaListenerService.Command.PLAY_PAUSE
-                ? "Preparing " + label + "…" : label, appLabel);
-        // One tap-anchored budget for every method this tap may use (bind, Play, masked staging).
-        long deadline = android.os.SystemClock.elapsedRealtime() + TAP_BUDGET_MS;
+        // Reconciliation and selection are part of the original tap budget too.
+        if (mediaFacade().engine(key) == MediaEngine.DIRECT
+                && android.os.SystemClock.elapsedRealtime() >= deadline) {
+            settleSourceCommandFailure(key, label, packageName, command, generation, label + " command expired");
+            return;
+        }
         MediaSourceState state = mediaFacade().state(key);
         // A prior failed bind is evidence to change method, not spend another first tap on
         // the same rejected cold path. A healthy/live session is always controlled directly.
@@ -637,13 +644,13 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
 
     private void settleSourceCommandFailure(MediaSourceKey key, String label, String packageName,
             MediaListenerService.Command command, int generation, String message) {
+        if (command == MediaListenerService.Command.PLAY_PAUSE)
+            mediaSelection.reconcileAfterFailedSwitch(radioSnapshot.playing, genericSnapshot.playing);
         if (mediaFacade().engine(key) == MediaEngine.DIRECT) {
             directFailureKey = key;
             directFailureText = message == null ? "" : message;
             updateLabels();
         }
-        if (command == MediaListenerService.Command.PLAY_PAUSE)
-            mediaSelection.reconcileAfterFailedSwitch(radioSnapshot.playing, genericSnapshot.playing);
         MediaEventTrace.record("command", "failed", packageName + " · " + message);
         if (message != null && !message.isEmpty()) showMediaCommandMessage(message);
         mediaRefreshHandler.postDelayed(() -> {
@@ -884,6 +891,18 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         if (radioPanel == null || musicPanel == null || radioPlayPause == null || playPause == null) return;
         boolean radioActive = MediaSelection.RADIO.equals(mediaSelection.displayed());
         boolean radioOnRight = LauncherPrefs.radioOnRight(this);
+        // Metadata and playback changes do not change the strip's gradients or button ripples.
+        String mode = AppearanceController.resolvedMode(this);
+        String accent = UiPersonalizationPrefs.accentHue(this);
+        Configuration configuration = getResources().getConfiguration();
+        if (radioActive == styledMediaRadioActive && radioOnRight == styledMediaRadioOnRight
+                && mode.equals(styledMediaMode) && accent.equals(styledMediaAccent)
+                && configuration.equals(styledMediaConfiguration)) return;
+        styledMediaRadioActive = radioActive;
+        styledMediaRadioOnRight = radioOnRight;
+        styledMediaMode = mode;
+        styledMediaAccent = accent;
+        styledMediaConfiguration = new Configuration(configuration);
         radioPanel.setBackground(AutomotiveUi.mediaGroupBackground(this, radioActive, !radioOnRight));
         musicPanel.setBackground(AutomotiveUi.mediaGroupBackground(this, !radioActive, radioOnRight));
         AutomotiveUi.styleSourcePrimaryButton(this, radioPlayPause, radioActive);
