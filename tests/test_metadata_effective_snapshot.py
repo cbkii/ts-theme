@@ -20,7 +20,7 @@ class EffectiveTickerTest(unittest.TestCase):
             "android/text/TextUtils.java": "package android.text;public class TextUtils{public enum TruncateAt{END}}",
             "android/util/TypedValue.java": "package android.util;public class TypedValue{public static int COMPLEX_UNIT_PX=0;}",
             "android/view/Gravity.java": "package android.view;public class Gravity{public static int CENTER_VERTICAL=1,BOTTOM=2,TOP=3;}",
-            "android/view/View.java": "package android.view;public class View{public static int GONE=8,VISIBLE=0;public void setVisibility(int v){}protected void onAttachedToWindow(){}protected void onDetachedFromWindow(){}protected void onWindowVisibilityChanged(int v){}public boolean isAttachedToWindow(){return true;}public boolean isShown(){return true;}public void invalidate(){}public boolean post(Runnable r){r.run();return true;}}",
+            "android/view/View.java": "package android.view;public class View{public static int GONE=8,VISIBLE=0;public void setVisibility(int v){}protected void onAttachedToWindow(){}protected void onDetachedFromWindow(){}protected void onWindowVisibilityChanged(int v){}public boolean isAttachedToWindow(){return true;}public int windowVisibility=0;public boolean shown=true;public int getWindowVisibility(){return windowVisibility;}public void changeVisibility(int n){shown=n==VISIBLE;onVisibilityChanged(this,n);}protected void onVisibilityChanged(View changed,int visibility){}public boolean isShown(){return shown;}public void invalidate(){}public boolean post(Runnable r){r.run();return true;}}",
             "android/widget/TextView.java": '''package android.widget;public class TextView extends android.view.View {
 public String text="";public TextView(android.content.Context c){}public void setText(String s){text=s;}public void setTextColor(int c){}
 public void setTextSize(int u,float s){}public void setTypeface(android.graphics.Typeface t){}public void setSingleLine(boolean b){}
@@ -32,7 +32,10 @@ public void setPadding(int a,int b,int c,int d){}public void addView(android.vie
 public static class LayoutParams{public static int MATCH_PARENT=-1;public LayoutParams(int a,int b,float f){}}}''',
             "com/cbkii/ts18launcher/Doubles.java": '''package com.cbkii.ts18launcher;
 class MetadataFadeRow extends android.view.View {MetadataFadeRow(android.content.Context c,android.widget.TextView t){}}
-class RadioMetadataResolver {RadioMetadataResolver(android.content.Context c,Runnable r){}void start(){}void stop(){}String frequency(MediaListenerService.Snapshot s){return "";}}
+class RadioMetadataResolver {
+static boolean started;static int reads;
+RadioMetadataResolver(android.content.Context c,Runnable r){}void start(){started=true;}void stop(){started=false;}
+String frequency(MediaListenerService.Snapshot s){reads++;return "";}}
 class SlowMarqueeTextView extends android.widget.TextView{SlowMarqueeTextView(android.content.Context c){super(c);}void restartForItem(){}}
 class R{static class dimen{static int ui_metadata_padding_horizontal,driver_gap,ui_metadata_text,ui_metadata_secondary_text;}static class color{static int ui_text,ui_text_secondary;}}
 class AutomotiveUi{static int dimen(android.content.Context c,int n){return 1;}static int color(android.content.Context c,int n){return 1;}}
@@ -55,6 +58,16 @@ MediaMetadataView v=new MediaMetadataView(new android.content.Context());
 feed(v,new MediaListenerService.Snapshot("com.tw.media","Track","Artist"),"music");check(primary(v).equals("Track"));
 v.setMetadata("Preparing Music…","readiness");check(primary(v).equals("Track"));
 feed(v,new MediaListenerService.Snapshot("com.navimods.radio","Radio","FM"),"radio");check(primary(v).equals("FM"));
+check(RadioMetadataResolver.started);
+v.windowVisibility=8;v.onWindowVisibilityChanged(8);check(!RadioMetadataResolver.started);
+int reads=RadioMetadataResolver.reads;
+for(int i=0;i<30;i++) feed(v,new MediaListenerService.Snapshot("com.navimods.radio","Station "+i,""),"radio");
+if(RadioMetadataResolver.started||RadioMetadataResolver.reads!=reads)throw new AssertionError("hidden window restarted radio metadata work");
+v.windowVisibility=0;v.onWindowVisibilityChanged(0);
+check(RadioMetadataResolver.started&&primary(v).equals("Station 29"));
+v.changeVisibility(8);check(!RadioMetadataResolver.started);
+feed(v,new MediaListenerService.Snapshot("com.tw.media","New track","Artist"),"music");
+v.changeVisibility(0);check(!RadioMetadataResolver.started&&primary(v).equals("New track"));
 feed(v,new MediaListenerService.Snapshot("","",""),"radio");check(primary(v).isEmpty());
 System.out.println("PASS process ticker/source switch/session removal");}}
 ''',

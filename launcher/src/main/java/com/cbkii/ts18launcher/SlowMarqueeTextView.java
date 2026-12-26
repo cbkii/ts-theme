@@ -79,8 +79,9 @@ final class SlowMarqueeTextView extends TextView {
     private void startMarquee(int token) {
         if (!schedule.accepts(token)) return;
         int available = Math.max(0, getWidth() - getPaddingLeft() - getPaddingRight());
-        int content = (int) Math.ceil(getPaint().measureText(
-                getText() == null ? "" : getText().toString()));
+        // Use the same shaped line as MetadataFadeRow, including transformed text.
+        if (getLayout() == null || getLayout().getLineCount() == 0) return;
+        int content = (int) Math.ceil(getLayout().getLineWidth(0));
         if (!SlowMarqueePolicy.shouldAnimate(content, available, isShown())) return;
         int overflow = SlowMarqueePolicy.overflowPx(content, available);
         float pxPerSecond = SPEED_DP_PER_SECOND * getResources().getDisplayMetrics().density;

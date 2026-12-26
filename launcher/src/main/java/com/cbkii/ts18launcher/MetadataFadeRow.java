@@ -19,6 +19,7 @@ final class MetadataFadeRow extends FrameLayout {
     private final int fadeWidth;
     private int shaderWidth = -1;
     private int shaderColor;
+    private int drawnAlpha;
 
     MetadataFadeRow(Context context, TextView text) {
         super(context);
@@ -28,15 +29,29 @@ final class MetadataFadeRow extends FrameLayout {
         setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         addView(text, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         text.setHorizontalFadingEdgeEnabled(false);
+        // Scrolling can invalidate only the child's hardware display list. Redraw
+        // this row when its mask changes, including the jump back to the start.
+        text.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
+            if (fadeAlpha(x) != drawnAlpha) invalidate();
+        });
+    }
+
+    private int fadeAlpha(int scrollX) {
+        int available = text.getWidth() - text.getPaddingLeft() - text.getPaddingRight();
+        if (fadeWidth <= 0 || text.getVisibility() != View.VISIBLE || available <= 0
+                || text.getLayout() == null || text.getLayout().getLineCount() == 0) return 0;
+        int end = (int) Math.ceil(text.getLayout().getLineWidth(0));
+        int remaining = end - available - Math.max(0, scrollX);
+        if (remaining <= 0) return 0;
+        return remaining >= fadeWidth ? 255 : Math.round(255f * remaining / fadeWidth);
     }
 
     @Override protected void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
         int width = getWidth();
-        int available = text.getWidth() - text.getPaddingLeft() - text.getPaddingRight();
-        if (width <= 0 || text.getVisibility() != View.VISIBLE || available <= 0
-                || text.getLayout() == null || text.getLayout().getLineCount() == 0
-                || text.getLayout().getLineWidth(0) <= available) return;
+        drawnAlpha = fadeAlpha(text.getScrollX());
+        if (width <= 0 || drawnAlpha == 0) return;
+        fade.setAlpha(drawnAlpha);
         int black = AutomotiveUi.color(getContext(), R.color.ui_black);
         int start = Math.max(0, width - fadeWidth);
         if (shaderWidth != width || shaderColor != black) {

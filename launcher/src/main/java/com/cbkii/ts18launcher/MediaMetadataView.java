@@ -54,15 +54,14 @@ final class MediaMetadataView extends LinearLayout {
         secondary.setGravity(Gravity.TOP);
         secondaryRow = new MetadataFadeRow(context, secondary);
         addView(secondaryRow, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 0.85f));
-        radioResolver = new RadioMetadataResolver(context, () -> renderSnapshot(currentSnapshot));
+        radioResolver = new RadioMetadataResolver(context, this::refreshVisibleMetadata);
     }
 
     /** The Activity supplies the same reconciled source used by transport icons. */
     void setSnapshot(MediaListenerService.Snapshot snapshot, String selected) {
         currentSnapshot = snapshot;
         selectedSource = selected;
-        updateRadioObservation();
-        renderSnapshot(snapshot);
+        refreshVisibleMetadata();
     }
 
     void applyAppearance() {
@@ -85,7 +84,7 @@ final class MediaMetadataView extends LinearLayout {
         if (java.util.Objects.equals(nextPrimary, statusPrimary) && nextSecondary.equals(statusSecondary)) return;
         statusPrimary = nextPrimary;
         statusSecondary = nextSecondary;
-        renderSnapshot(currentSnapshot);
+        refreshVisibleMetadata();
     }
 
     private void renderSnapshot(MediaListenerService.Snapshot snapshot) {
@@ -124,7 +123,7 @@ final class MediaMetadataView extends LinearLayout {
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        updateRadioObservation();
+        refreshVisibleMetadata();
     }
 
     @Override protected void onDetachedFromWindow() {
@@ -134,16 +133,26 @@ final class MediaMetadataView extends LinearLayout {
 
     @Override protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
-        if (radioResolver == null || !isAttachedToWindow()) return;
-        if (visibility == View.VISIBLE) updateRadioObservation(); else radioResolver.stop();
+        refreshVisibleMetadata();
     }
 
-    private void updateRadioObservation() {
-        if (isAttachedToWindow() && isShown() && MediaSelection.RADIO.equals(selectedSource)
+    @Override protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        refreshVisibleMetadata();
+    }
+
+    private void refreshVisibleMetadata() {
+        if (radioResolver == null) return; // View construction can dispatch visibility callbacks.
+        if (!isAttachedToWindow() || !isShown() || getWindowVisibility() != View.VISIBLE) {
+            radioResolver.stop();
+            return;
+        }
+        if (statusPrimary == null && MediaSelection.RADIO.equals(selectedSource)
                 && currentSnapshot != null && RadioFrequency.needsDirectory(currentSnapshot.packageName,
                         currentSnapshot.title, currentSnapshot.artist)) {
             radioResolver.start();
         } else radioResolver.stop();
+        renderSnapshot(currentSnapshot);
     }
 
     private String sourceIdentity(MediaListenerService.Snapshot snapshot) {
