@@ -645,6 +645,7 @@ claim_cold_launch() {
   legacy_launch="/data/adb/ts18-launcher/launch-$ANDROID_USER-$PKG-$current_boot"
   if [ -e "$legacy_launch" ] || [ -L "$legacy_launch" ]; then fail LAUNCH_PENDING; fi
   automatic_marker="$ROOT_DIR/auto-v1-$ANDROID_USER-$PKG-$current_boot"
+  automatic_recovery=""
   if [ "$COLD_POLICY" = automatic ]; then
     legacy_auto="/data/adb/ts18-launcher/auto-v1-$ANDROID_USER-$PKG-$current_boot"
     if [ -e "$legacy_auto" ] || [ -L "$legacy_auto" ]; then fail AUTOSTART_ALREADY_CLAIMED; fi
@@ -663,12 +664,14 @@ claim_cold_launch() {
         valid_uint "$live_ticks" || fail AUTOSTART_ALREADY_CLAIMED
         [ "$live_ticks" != "$ready_ticks" ] || fail AUTOSTART_ALREADY_CLAIMED
       fi
-      mkdir "$automatic_marker/recovered-$ready_pid-$ready_ticks" 2>/dev/null || fail AUTOSTART_ALREADY_CLAIMED
+      automatic_recovery="$automatic_marker/recovered-$ready_pid-$ready_ticks"
+      mkdir "$automatic_recovery" 2>/dev/null || fail AUTOSTART_ALREADY_CLAIMED
+    else
+      printf 'version=1 boot=%s user=%s package=%s generation=1\n' "$current_boot" "$ANDROID_USER" "$PKG" > "$automatic_marker/identity" || {
+        clear_automatic_refusal
+        fail LAUNCH_JOURNAL_FAILED
+      }
     fi
-    printf 'version=1 boot=%s user=%s package=%s generation=1\n' "$current_boot" "$ANDROID_USER" "$PKG" > "$automatic_marker/identity" || {
-      clear_automatic_refusal
-      fail LAUNCH_JOURNAL_FAILED
-    }
   fi
   # Atomic across every cold-launch path and helper process. Time alone cannot
   # resolve an accepted/uncertain dispatch, including an explicit fullscreen one.
@@ -691,6 +694,12 @@ clear_launch_claim() {
 
 clear_automatic_refusal() {
   [ "$COLD_POLICY" = automatic ] || return 0
+  # A proven pre-dispatch refusal owns only its current reservation. Preserve
+  # the boot identity, ready owner and all previously spent recovery attempts.
+  if [ -n "$automatic_recovery" ]; then
+    rmdir "$automatic_recovery" 2>/dev/null || true
+    return 0
+  fi
   rm -f "$automatic_marker/identity"
   rmdir "$automatic_marker" 2>/dev/null || true
 }

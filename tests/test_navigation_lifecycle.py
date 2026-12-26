@@ -167,12 +167,16 @@ class NavigationLifecycleTest(unittest.TestCase):
             replays = overrides.pop("replays", 1)
             parallel = overrides.pop("parallel", False)
             seed_claim = overrides.pop("seed_claim", False)
+            previous_owner = overrides.pop("previous_owner", None)
+            reject_once = overrides.pop("reject_once", False)
             legacy_claim = overrides.pop("legacy_claim", "")
             close_after_first = overrides.pop("close_after_first", False)
             reveal_after_first = overrides.pop("reveal_after_first", False)
             disable_claim = overrides.pop("disable_claim", False)
             state = dict(mode=5, bounds=[0,141,1131,702], focus=42, commands=[])
             state.update(overrides)
+            if reject_once:
+                state['reject_launch'] = True
             state_path = work / 'state.json'
             state_path.write_text(json.dumps(state))
             source = HELPER.read_text().replace('PATH=/system/bin:/system/xbin:/vendor/bin', f'PATH={bin_dir}', 1)
@@ -184,6 +188,13 @@ class NavigationLifecycleTest(unittest.TestCase):
                 source = source.replace('mkdir "$launch_marker" 2>/dev/null || fail LAUNCH_PENDING', 'mkdir -p "$launch_marker"', 1)
             script = work / 'helper.sh'
             script.write_text(source)
+            if previous_owner:
+                boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+                automatic = work / ('auto-v1-0-app.organicmaps.incar-' + boot)
+                automatic.mkdir()
+                (automatic / 'identity').write_text('version=1 boot=' + boot + ' user=0 package=app.organicmaps.incar generation=1\n')
+                (automatic / 'ready-owner').write_text(previous_owner + '\n')
+                (automatic / 'recovered-123-456').mkdir()
             if seed_claim:
                 boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
                 claim = work / ('launch-0-' + overrides.get('nav_package', 'app.organicmaps.incar') + '-' + boot)
@@ -210,6 +221,10 @@ class NavigationLifecycleTest(unittest.TestCase):
             else:
                 for iteration in range(replays):
                     result = invoke()
+                    if reject_once and iteration == 0:
+                        state = json.loads(state_path.read_text())
+                        state['reject_launch'] = False
+                        state_path.write_text(json.dumps(state))
                     if close_after_first and iteration == 0:
                         state = json.loads(state_path.read_text())
                         state.update(nav_alive=False, focus=7)
@@ -219,6 +234,9 @@ class NavigationLifecycleTest(unittest.TestCase):
                         state.update(nav_alive=True, nav_component='app.organicmaps.MwmActivity', focus=overrides.get('reveal_focus', 7))
                         state_path.write_text(json.dumps(state))
             final_state = json.loads(state_path.read_text())
+            if previous_owner:
+                final_state['recoveries'] = sorted(p.name for p in automatic.glob('recovered-*'))
+                final_state['has_identity'] = (automatic / 'identity').is_file()
             final_state['claims_remaining'] = len(list(work.glob('launch-*')))
             final_state['claim_states'] = [c.joinpath('state').read_text().strip() for c in work.glob('launch-*') if c.joinpath('state').exists()]
             final_state['automatic_claims'] = len(list(work.glob('auto-v1-*')))
@@ -259,6 +277,54 @@ class NavigationLifecycleTest(unittest.TestCase):
         self.assertIn('AUTOSTART_ALREADY_CLAIMED', result.stdout)
         self.assertEqual(1, state['start_dispatches'])
         self.assertEqual(1, state['automatic_claims'])
+
+    def test_refused_recovery_does_not_consume_dead_owner_admission(self):
+        args = ['present-native', '0', 'app.organicmaps.incar',
+                'app.organicmaps.incar/app.organicmaps.DownloadResourcesActivity', '0', '141', '1131', '702', '0', '1']
+        recovery = dict(nav_alive=False, focus=7, cold_policy='automatic', method='N2',
+                        transition='bridge', bridge_available=True, previous_owner='2147483647 777 42',
+                        cold_component='app.organicmaps.MwmActivity')
+        result, state = self.run_helper(args, reject_once=True, **recovery)
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual(1, state['start_dispatches'])
+        self.assertEqual(0, state['claims_remaining'])
+        self.assertEqual(['recovered-123-456'], state['recoveries'])
+        self.assertTrue(state['has_identity'])
+        # A new eligible request can retry a confirmed parser refusal.
+        result, state = self.run_helper(args, reject_once=True, replays=2, **recovery)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(2, state['start_dispatches'])
+        self.assertEqual(5, state['mode'])
+        self.assertEqual(['recovered-123-456', 'recovered-2147483647-777'], state['recoveries'])
+
+    def test_recovery_distinguishes_live_process_from_reused_pid(self):
+        args = ['present-native', '0', 'app.organicmaps.incar',
+                'app.organicmaps.incar/app.organicmaps.DownloadResourcesActivity', '0', '141', '1131', '702', '0', '1']
+        pid = os.getpid()
+        start = int(Path('/proc/self/stat').read_text().rsplit(') ', 1)[1].split()[19])
+        for ticks in (start, start + 1):
+            with self.subTest(same_lifetime=ticks == start):
+                result, state = self.run_helper(args, nav_alive=False, focus=7, cold_policy='automatic',
+                    previous_owner=f'{pid} {ticks} 42', cold_component='app.organicmaps.MwmActivity')
+                if ticks == start:
+                    self.assertIn('AUTOSTART_ALREADY_CLAIMED', result.stdout)
+                    self.assertEqual(0, state['start_dispatches'])
+                else:
+                    self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                    self.assertEqual(1, state['start_dispatches'])
+
+    def test_dead_owner_recovery_keeps_uncertain_and_accepted_claims(self):
+        args = ['present-native', '0', 'app.organicmaps.incar',
+                'app.organicmaps.incar/app.organicmaps.DownloadResourcesActivity', '0', '141', '1131', '702', '0', '1']
+        for uncertain in (True, False):
+            with self.subTest(uncertain=uncertain):
+                result, state = self.run_helper(args, nav_alive=False, focus=7, cold_policy='automatic',
+                    previous_owner='2147483647 777 42', replays=2, exception_launch=uncertain,
+                    cold_component='app.organicmaps.MwmActivity', close_after_first=True)
+                self.assertIn('AUTOSTART_ALREADY_CLAIMED', result.stdout)
+                self.assertEqual(1, state['start_dispatches'])
+                self.assertEqual(['recovered-123-456', 'recovered-2147483647-777'], state['recoveries'])
+                self.assertEqual(int(uncertain), state['claims_remaining'])
 
     def test_runtime_storage_upgrade_preserves_legacy_current_boot_claims(self):
         args = ['present-native', '0', 'app.organicmaps.incar',
