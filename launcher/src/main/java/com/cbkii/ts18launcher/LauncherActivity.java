@@ -768,6 +768,9 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
                 insets.getSystemWindowInsetBottom(), rootWindowLocation[1], height, decor.getHeight());
         Ts18Geometry.Inputs inputs = new Ts18Geometry.Inputs(width, height, leftInset, topInset,
                 rightInset, bottomInset, LauncherPrefs.railOnRight(this), LauncherPrefs.radioOnRight(this));
+        // Screen position can change while the local layout stays identical.
+        if (readinessLoader != null)
+            readinessLoader.geometry(leftInset, topInset, width - leftInset - rightInset, height - topInset - bottomInset);
         if (!geometryChanges.shouldApply(inputs)) return;
         Ts18Geometry.Layout g = Ts18Geometry.resolve(inputs);
         place(rail, g.railX, g.top, g.railWidth(), g.railHeight());
@@ -778,10 +781,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         if (nativeNavigationPanel != null)
             place(nativeNavigationPanel, g.mapX(), g.mapY(), g.mapWidth(), g.mapHeight());
         if (appDrawerPanel != null) place(appDrawerPanel, g.mapX(), g.mapY(), g.mapWidth(), g.mapHeight());
-        if (readinessLoader != null) {
-            readinessLoader.geometry(leftInset, topInset, width - leftInset - rightInset, height - topInset - bottomInset);
-            StartupReadinessCoordinator.get(this).onHomePresentationAvailable(this);
-        }
+        if (readinessLoader != null) StartupReadinessCoordinator.get(this).onHomePresentationAvailable(this);
     }
 
     private void place(View view, int x, int y, int width, int height) {

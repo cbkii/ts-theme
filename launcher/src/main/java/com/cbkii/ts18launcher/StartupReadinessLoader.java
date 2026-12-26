@@ -16,22 +16,35 @@ import android.widget.LinearLayout;
 /** Opaque, bounded visual mask. Readiness and launch authority remain in the coordinator. */
 final class StartupReadinessLoader {
     private final Activity activity;
-    private final FrameLayout homePanel, mask;
+    private final FrameLayout root;
+    private final Runnable dismiss;
+    private final int[] screen = new int[2];
+    private FrameLayout.LayoutParams homeLayout;
+    private FrameLayout homePanel, mask;
     private final WindowManager windows;
     private final Rect bounds = new Rect();
-    private final String title;
+    private String title;
     private final java.util.List<TextView> statuses = new java.util.ArrayList<>();
-    private boolean visible, attached, overlayFailed;
+    private boolean visible, attached, overlayFailed, destroyed;
     private Runnable drawn;
 
     StartupReadinessLoader(Activity activity, FrameLayout root, Runnable dismiss) {
         this.activity = activity;
+        this.root = root;
+        this.dismiss = dismiss;
+        windows = (WindowManager) activity.getApplicationContext().getSystemService(Activity.WINDOW_SERVICE);
+    }
+
+    // Most HOME entries need neither staging nor an overlay. Build the two presentations
+    // together only on first use, before the draw barrier and any external launch.
+    private void ensureContent() {
+        if (homePanel != null) return;
         title = "TS18Ready_" + android.os.Process.myUid() + "_"
                 + java.util.UUID.randomUUID().toString().replace("-", "");
-        windows = (WindowManager) activity.getApplicationContext().getSystemService(Activity.WINDOW_SERVICE);
         homePanel = content(dismiss);
         homePanel.setVisibility(View.GONE);
-        root.addView(homePanel);
+        if (homeLayout == null) root.addView(homePanel);
+        else root.addView(homePanel, homeLayout);
         mask = content(dismiss);
         // Constrain the opaque window itself to the app's measured safe area. OEM clock and
         // navigation surfaces must not depend on their z-order relative to an app underlay.
@@ -88,25 +101,28 @@ final class StartupReadinessLoader {
     }
 
     void geometry(int x, int y, int width, int height) {
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Math.max(1, width), Math.max(1, height));
-        lp.leftMargin = x; lp.topMargin = y;
-        Object current = homePanel.getLayoutParams();
-        if (!(current instanceof FrameLayout.LayoutParams)
-                || ((FrameLayout.LayoutParams) current).width != lp.width
-                || ((FrameLayout.LayoutParams) current).height != lp.height
-                || ((FrameLayout.LayoutParams) current).leftMargin != x
-                || ((FrameLayout.LayoutParams) current).topMargin != y)
-            homePanel.setLayoutParams(lp);
-        int[] screen = new int[2];
-        ((View) homePanel.getParent()).getLocationOnScreen(screen);
-        Rect next = new Rect(screen[0] + x, screen[1] + y,
-                screen[0] + x + Math.max(1, width), screen[1] + y + Math.max(1, height));
-        if (bounds.equals(next)) return;
-        bounds.set(next);
-        if (attached) hideMask();
+        if (destroyed) return;
+        if (width <= 0 || height <= 0) {
+            homeLayout = null;
+            hide();
+            return;
+        }
+        boolean changed = homeLayout == null || homeLayout.width != width || homeLayout.height != height
+                || homeLayout.leftMargin != x || homeLayout.topMargin != y;
+        if (changed) {
+            homeLayout = new FrameLayout.LayoutParams(width, height);
+            homeLayout.leftMargin = x;
+            homeLayout.topMargin = y;
+            if (homePanel != null) homePanel.setLayoutParams(homeLayout);
+        }
+        if (!attached) return;
+        root.getLocationOnScreen(screen);
+        if (changed || screen[0] + x != bounds.left || screen[1] + y != bounds.top) hideMask();
     }
 
     void show(String status, boolean homeVisible) {
+        if (destroyed) return;
+        ensureContent();
         for (TextView label : statuses)
             if (!status.contentEquals(label.getText())) label.setText(status);
         boolean entering = homeVisible && homePanel.getVisibility() != View.VISIBLE;
@@ -117,7 +133,7 @@ final class StartupReadinessLoader {
     }
 
     boolean canMask() {
-        try { return !overlayFailed && windows != null && !bounds.isEmpty() && Settings.canDrawOverlays(activity); }
+        try { return !destroyed && !overlayFailed && windows != null && homeLayout != null && Settings.canDrawOverlays(activity); }
         catch (RuntimeException unavailable) { return false; }
     }
 
@@ -126,6 +142,13 @@ final class StartupReadinessLoader {
     void showMask() {
         if (!visible || attached || !canMask()) return;
         try {
+            // The root can move without a change in local insets between measuring HOME
+            // and admitting the overlay. Use the current screen origin for the window.
+            if (!root.isAttachedToWindow()) return;
+            root.getLocationOnScreen(screen);
+            int left = screen[0] + homeLayout.leftMargin;
+            int top = screen[1] + homeLayout.topMargin;
+            bounds.set(left, top, left + homeLayout.width, top + homeLayout.height);
             android.util.DisplayMetrics display = new android.util.DisplayMetrics();
             windows.getDefaultDisplay().getRealMetrics(display);
             if (bounds.left < 0 || bounds.top < 0
@@ -146,8 +169,11 @@ final class StartupReadinessLoader {
             MediaEventTrace.record("startup-loader", "mask-attached", title + " bounds=" + bounds);
             mask.requestFocus();
         } catch (RuntimeException denied) {
-            attached = false; overlayFailed = true;
-            if (title.equals(StartupMaskFocus.activeTitle)) StartupMaskFocus.activeTitle = "";
+            // addView can have succeeded before a later request (such as focus) failed.
+            // Keep ownership until the same teardown path has revoked input and removed it.
+            overlayFailed = true;
+            attached = attached || mask.isAttachedToWindow();
+            hideMask();
             MediaEventTrace.record("startup-loader", "overlay-unavailable", denied.getClass().getSimpleName());
         }
     }
@@ -159,6 +185,7 @@ final class StartupReadinessLoader {
     }
 
     void hideMask() {
+        if (mask == null) return;
         Runnable abandoned = drawn;
         drawn = null;
         if (title.equals(StartupMaskFocus.activeTitle)) StartupMaskFocus.activeTitle = "";
@@ -178,10 +205,15 @@ final class StartupReadinessLoader {
         }
         if (abandoned != null) abandoned.run();
     }
-    void hide() { visible = false; homePanel.setVisibility(View.GONE); hideMask(); }
+    void hide() {
+        visible = false;
+        if (homePanel != null) homePanel.setVisibility(View.GONE);
+        hideMask();
+    }
+
     void destroy() {
+        destroyed = true;
         hide();
-        if (homePanel.getParent() instanceof FrameLayout)
-            ((FrameLayout) homePanel.getParent()).removeView(homePanel);
+        if (homePanel != null && homePanel.getParent() == root) root.removeView(homePanel);
     }
 }
