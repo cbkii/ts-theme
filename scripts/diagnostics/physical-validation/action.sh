@@ -1,6 +1,6 @@
 #!/system/bin/sh
 MODDIR=${0%/*}; . "$MODDIR/lib.sh"
-echo 'TS18 Execution Preflight v3.7.0 — STATUS ONLY'
+echo 'TS18 Execution Preflight v3.8.0 — STATUS ONLY'
 BOOTID=$(b cat /proc/sys/kernel/random/boot_id 2>/dev/null)
 ROOT=$(download_probe "$BOOTID") || { echo 'Download not yet proven in this caller namespace; no capture started by Action.'; exit 0; }
 [ ! -f "$ROOT/.campaign-state" ] || { printf 'Latest boot | attempts committed: '; b cat "$ROOT/.campaign-state"; }
@@ -17,7 +17,7 @@ fi
 active=$(b cat "$ROOT/.active" 2>/dev/null)
 case "$active" in "$ROOT"/boot-*) [ ! -f "$active/CAPTURE-IN-PROGRESS.txt" ] || b cat "$active/CAPTURE-IN-PROGRESS.txt";; esac
 echo 'Three distinct boot IDs, maximum three committed runs. No automatic reboot.'
-echo 'Default VALIDATION: up to seven consecutive 45s video segments per boot if 32MB run headroom allows.'
+echo 'Default STARTUP records up to three silent 45s clips per boot within the 32MB run budget.'
 echo 'No app driving. A new boot ID is needed for each automatic slot; use the optional follow-up for same-boot wake.'
 echo 'Module need not write /data/adb to self-disable; counter is in Download.'
 echo 'Optional manual/wake follow-ups use separate boot-followup folders and do not consume boot slots.'

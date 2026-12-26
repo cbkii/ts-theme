@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# TS18 v3.7.0: persistent runtime writes ONLY beneath a dynamically verified Download mount.
+# TS18 v3.8.0: persistent runtime writes ONLY beneath a dynamically verified Download mount.
 MODDIR=${0%/*}; . "$MODDIR/lib.sh"
 PHASE=${1:-late_start}
 FOLLOWUP=no
@@ -85,15 +85,41 @@ printf '%s\n' "$OUT" > "$ROOT/.active"
 printf 'CAPTURING: wait for READY-TO-UPLOAD.txt; this is an active, unsealed folder.\n' > "$OUT/CAPTURE-IN-PROGRESS.txt"
 START=$(up); FINISHING=no; REASON=deadline
 RUN_BUDGET_BYTES=32000000
-# V3.5 default VALIDATION mode always respects the same bounded hard-output envelope.
-MODE=validation
-if [ -r "$ROOT/CAPTURE_MODE.conf" ]; then
-  configured=$(b sed -n 's/^CAPTURE_MODE=//p' "$ROOT/CAPTURE_MODE.conf" | b head -n 1)
-  case "$configured" in validation|lean|logs_only) MODE=$configured;; esac
-elif [ -r "$MODDIR/capture.conf" ]; then
-  configured=$(b sed -n 's/^CAPTURE_MODE=//p' "$MODDIR/capture.conf" | b head -n 1)
-  case "$configured" in validation|lean|logs_only) MODE=$configured;; esac
-fi
+# Parse a single data value. An unreadable or malformed override disables pixels.
+capture_plan() {
+  MODE=logs_only
+  config="$MODDIR/capture.conf"
+  if [ -e "$ROOT/CAPTURE_MODE.conf" ] || [ -L "$ROOT/CAPTURE_MODE.conf" ]; then
+    config="$ROOT/CAPTURE_MODE.conf"
+  fi
+  if [ -f "$config" ] && [ ! -L "$config" ] && [ -r "$config" ]; then
+    size=$(b stat -c %s "$config" 2>/dev/null)
+    configured=$(number "$size" && [ "$size" -le 1024 ] && b head -c 1024 "$config" | b awk '
+      /^#/ || /^[[:space:]]*$/ {next}
+      /^CAPTURE_MODE=/ {n++; value=substr($0,14); next}
+      {bad=1}
+      END {if (n==1 && !bad) print value}')
+    case "$configured" in startup|validation|lean|logs_only) MODE=$configured;; esac
+  fi
+  NEXT_VIDEO=$((START+3))
+  LATE_SNAPSHOTS=no
+  case "$MODE" in
+    startup) MAX_VIDEO=3;;
+    validation) MAX_VIDEO=7;;
+    lean) [ "$count" -eq 3 ] && MAX_VIDEO=2 || MAX_VIDEO=0;;
+    *) MAX_VIDEO=0;;
+  esac
+  if [ "$FOLLOWUP" = no ]; then
+    if [ "$MODE" = startup ]; then
+      NEXT_VIDEO=$START
+      LATE_SNAPSHOTS=yes
+    elif [ "$count" -eq 2 ]; then
+      NEXT_VIDEO=$((START+90))
+      LATE_SNAPSHOTS=yes
+    fi
+  fi
+  [ "$INPUT_FOLLOWUP" != yes ] || [ "$MAX_VIDEO" -le 2 ] || MAX_VIDEO=2
+}
 export RUN_BUDGET_BYTES
 MAIN="$$:$(token $$)"
 printf '%s\n' $((START+370)) > "$CONTROL/deadline"
@@ -204,7 +230,7 @@ finish() {
   b sh "$MODDIR/ai-summary.sh" "$OUT" "$count" >/dev/null 2>&1 || status AI_SUMMARY WARN "event index generator failed"
   used=$(b du -sk "$OUT" 2>/dev/null | b awk '{print $1+0}')
   {
-    printf 'module=3.7.0\nboot_id=%s\nattempt=%s/3\nphase=%s\nstart_uptime=%s\nstop_uptime=%s\nreason=%s\n' "$BOOTID" "$count" "$PHASE" "$START" "$end" "$REASON"
+    printf 'module=3.8.0\nboot_id=%s\nattempt=%s/3\nphase=%s\nstart_uptime=%s\nstop_uptime=%s\nreason=%s\n' "$BOOTID" "$count" "$PHASE" "$START" "$end" "$REASON"
     printf 'home_event_uptime=%s\nhome_first_sample_start=%s\npre_mount_capture=NOT_RUN_DOWNLOAD_NOT_READY\n' "${HIST_HOME:-UNKNOWN}" "${OBS_HOME:-UNKNOWN}"
     printf 'video_windows_requested=%s\nvideo_structurally_valid=%s\nvideo_failed=%s\nvideo_last_stop_uptime=%s\n' "$MAX_VIDEO" "$VGOOD" "$VFAILED" "$VLAST"
     printf 'capture_kind=%s\n' "$PHASE"
@@ -240,34 +266,52 @@ finish() {
 }
 trap 'REASON=signal_or_watchdog; finish; exit 0' TERM HUP INT
 trap 'finish' EXIT
+request_video() {
+  if [ "$MAX_VIDEO" -gt 0 ] && [ -z "$VIDEO" ] && [ "$VTRIES" -lt "$MAX_VIDEO" ] && [ "$NOW" -ge "$NEXT_VIDEO" ]; then
+    sf=$(bounded 1 /system/bin/getprop init.svc.surfaceflinger 2>/dev/null)
+    if [ "$sf" = running ]; then
+      # Reserve headroom for framework logs, preflight and checksum sealing.
+      used=$(b du -sk "$OUT" 2>/dev/null | b awk '{print $1+0}')
+      if number "$used" && [ $((used*1024+5000000)) -lt "$RUN_BUDGET_BYTES" ]; then
+        event VIDEO_GAP "previous_stop=$VLAST next_command=$NOW first_frame=UNKNOWN"
+        VTRIES=$((VTRIES+1)); VLEN=45; VFILE="$OUT/video-$(printf '%02d' "$VTRIES").mp4"; VSTART=$NOW
+        job "$MODDIR/record.sh" "$VFILE" "$VLEN" "$PROFILE"
+        VIDEO=$JT; register video "$JT"
+        event VIDEO_START "file=${VFILE##*/} start_uptime=$VSTART; max ${VLEN}s, no audio"
+      else
+        VTRIES=$MAX_VIDEO; status VIDEO WARN 'budget headroom insufficient; skipping remaining optional video'
+      fi
+    fi
+  fi
+}
+capture_plan
 status STORAGE PASS "Verified Download mount and read/write/rename; no /tmp or /data/adb runtime writes"
 event CAPTURE_START "phase=$PHASE boot=$BOOTID attempt=$count mode=$MODE"
-capture "$OUT/early-ring-events.txt" 4 131072 /system/bin/logcat -b events -v threadtime -v monotonic -d -t 1000
-capture "$OUT/early-context.txt" 2 8192 "$BB" sh -c 'id; cat /proc/self/attr/current; readlink /proc/self/ns/mnt; cat /proc/uptime'
-# Boot 2 is a comparison observation: keep event logs, defer heavier producers.
-if [ "$FOLLOWUP" = no ] && [ "$count" -eq 2 ]; then LATE_SNAPSHOTS=yes; fi
-start_observers
 start_snapshots() {
   job "$MODDIR/preflight.sh" "$OUT" "$count"; PREFLIGHT=$JT; register preflight "$JT"
   job "$MODDIR/snapshots.sh" "$OUT" "$count"; SNAP=$JT; register snapshots "$JT"
 }
-NEXT_VIDEO=$((START+3))
+if [ "$MAX_VIDEO" -gt 0 ] && [ ! -x /system/bin/screenrecord ] && [ ! -x /vendor/bin/screenrecord ] && [ ! -x /product/bin/screenrecord ]; then
+  VFAILED=1; VTRIES=$MAX_VIDEO; status VIDEO BLOCKED 'no native screenrecord; fallback stills limited'
+fi
+# Give the recorder first use of the startup window before blocking log snapshots.
+if [ "$MODE" = startup ] && [ "$FOLLOWUP" = no ] && [ ! -f "$CONTROL/request-stop" ]; then
+  NOW=$(up)
+  request_video
+fi
+capture "$OUT/early-ring-events.txt" 4 131072 /system/bin/logcat -b events -v threadtime -v monotonic -d -t 1000
+capture "$OUT/early-context.txt" 2 8192 "$BB" sh -c 'id; cat /proc/self/attr/current; readlink /proc/self/ns/mnt; cat /proc/uptime'
+start_observers
 if [ "$INPUT_FOLLOWUP" = yes ]; then
   job "$MODDIR/input-incident.sh" "$OUT" "$count"; INPUTJOB=$JT; register input "$JT"
 elif [ "$LATE_SNAPSHOTS" = yes ]; then
-  NEXT_VIDEO=$((START+90))
-  event QUIET_START "defer_preflight_snapshots_observer_video_until=$NEXT_VIDEO; logs_only_initial"
+  if [ "$MODE" = startup ]; then
+    event STARTUP_VIDEO "defer_probes_until=$((START+90)) first_frame=UNKNOWN"
+  else
+    event QUIET_START "defer_preflight_snapshots_observer_video_until=$NEXT_VIDEO; logs_only_initial"
+  fi
 else
   start_snapshots
-fi
-case "$MODE" in
-  validation) MAX_VIDEO=7;;
-  lean) [ "$count" -eq 3 ] && MAX_VIDEO=2 || MAX_VIDEO=0;;
-  *) MAX_VIDEO=0;;
-esac
-[ "$INPUT_FOLLOWUP" != yes ] || [ "$MAX_VIDEO" -le 2 ] || MAX_VIDEO=2
-if [ "$MAX_VIDEO" -gt 0 ] && [ ! -x /system/bin/screenrecord ] && [ ! -x /vendor/bin/screenrecord ] && [ ! -x /product/bin/screenrecord ]; then
-  VFAILED=1; VTRIES=$MAX_VIDEO; status VIDEO BLOCKED 'no native screenrecord; fallback stills limited'
 fi
 while :; do
   NOW=$(up)
@@ -293,7 +337,11 @@ while :; do
     LATE_SNAPSHOTS=no
     job "$MODDIR/observer.sh" "$OUT"; OBSERVER=$JT; register observer "$JT"
     start_snapshots
-    event QUIET_END "deferred_producers_started=$NOW"
+    if [ "$MODE" = startup ]; then
+      event STARTUP_PROBES "deferred_producers_started=$NOW"
+    else
+      event QUIET_END "deferred_producers_started=$NOW"
+    fi
   fi
   if [ -n "$LOG" ] && ! alive "$LOG" && ! group_alive "$LOG"; then
     LOG=''; start_log
@@ -311,22 +359,7 @@ while :; do
       NEXT_VIDEO=$(up)
     fi
   fi
-  if [ "$MAX_VIDEO" -gt 0 ] && [ -z "$VIDEO" ] && [ "$VTRIES" -lt "$MAX_VIDEO" ] && [ "$NOW" -ge "$NEXT_VIDEO" ]; then
-    sf=$(bounded 1 /system/bin/getprop init.svc.surfaceflinger 2>/dev/null)
-    if [ "$sf" = running ]; then
-      # Reserve headroom for framework logs, preflight and checksum sealing.
-      used=$(b du -sk "$OUT" 2>/dev/null | b awk '{print $1+0}')
-      if [ $((used*1024+5000000)) -lt "$RUN_BUDGET_BYTES" ]; then
-        event VIDEO_GAP "previous_stop=$VLAST next_command=$NOW first_frame=UNKNOWN"
-        VTRIES=$((VTRIES+1)); VLEN=45; VFILE="$OUT/video-$(printf '%02d' "$VTRIES").mp4"; VSTART=$NOW
-        job "$MODDIR/record.sh" "$VFILE" "$VLEN" "$PROFILE"
-        VIDEO=$JT; register video "$JT"
-        event VIDEO_START "file=${VFILE##*/} start_uptime=$VSTART; max ${VLEN}s, no audio"
-      else
-        VTRIES=$MAX_VIDEO; status VIDEO WARN 'budget headroom insufficient; skipping remaining optional video'
-      fi
-    fi
-  fi
+  request_video
   if [ "$MODE" != logs_only ] && [ "$VFAILED" -ge 1 ] && [ -z "$VIDEO" ] && [ "$SHOTS" -lt 2 ] && [ "$NOW" -ge "$NEXT_SHOT" ]; then
     SHOTS=$((SHOTS+1)); NEXT_SHOT=$((NOW+75))
     (bounded 2 /system/bin/screencap -p 2>/dev/null | b head -c 524288) > "$OUT/fallback-$SHOTS-uptime-$NOW.png"

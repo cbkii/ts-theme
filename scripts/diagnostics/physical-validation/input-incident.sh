@@ -4,7 +4,7 @@
 MODDIR=${0%/*}; . "$MODDIR/lib.sh"
 OUT=$1; RUN=$2
 case "$OUT" in
-  /storage/emulated/0/Download/TS18-Validation-v3.7.0/boot-followup-*|/sdcard/Download/TS18-Validation-v3.7.0/boot-followup-*|/mnt/user/0/primary/Download/TS18-Validation-v3.7.0/boot-followup-*) ;;
+  /storage/emulated/0/Download/TS18-Validation-v3.8.0/boot-followup-*|/sdcard/Download/TS18-Validation-v3.8.0/boot-followup-*|/mnt/user/0/primary/Download/TS18-Validation-v3.8.0/boot-followup-*) ;;
   *) exit 2;;
 esac
 [ -d "$OUT" ] && [ ! -L "$OUT" ] && [ -d "$OUT/.control" ] && [ ! -f "$OUT/STOP" ] || exit 2

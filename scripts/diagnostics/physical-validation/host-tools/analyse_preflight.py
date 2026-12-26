@@ -130,7 +130,7 @@ def markdown(report: dict):
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('input',type=Path,help='completed three-run tar.gz OR Downloads evidence directory')
-    ap.add_argument('--output',type=Path,default=Path('TS18-Validation-v3.6.0-Analysis.md'))
+    ap.add_argument('--output',type=Path,default=Path('TS18-Validation-v3.8.0-Analysis.md'))
     args=ap.parse_args()
     report=analyse(args.input)
     args.output.write_text(markdown(report),encoding='utf-8')

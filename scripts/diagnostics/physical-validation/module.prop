@@ -1,6 +1,6 @@
 id=ts18_execution_preflight
 name=TS18 Stabilisation Physical Validation (3-Boot)
-version=v3.7.0
-versionCode=370
+version=v3.8.0
+versionCode=380
 author=CB TS18 Engineering
-description=Passive API29 matched-candidate validation; quiet second boot and optional bounded paired input/window incident capture; no app automation.
+description=Passive API29 matched-candidate validation; silent startup clips on three boots with deferred heavy probes; no app automation.

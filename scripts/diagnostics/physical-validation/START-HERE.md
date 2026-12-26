@@ -1,4 +1,4 @@
-# TS18 physical validation v3.7.0 — one operator guide
+# TS18 physical validation v3.8.0 — one operator guide
 
 Use only the APKs named in the final accompanying selection. Keep the existing rollback APKs.
 The module records the screen and logs automatically; normal recording needs no Termux commands.
@@ -7,14 +7,21 @@ Recordings are silent. Your notes establish whether the right track/station was 
 ## Phase 1 — Install and prepare
 
 1. Park safely. Allow at least 256 MiB free in internal shared storage.
-2. Install the matched Launcher and Auxio APKs as updates. Keep their data. Keep Maps unchanged
-   unless the supplied selection explicitly includes a replacement.
-3. Enable Developer options → Show taps if desired. Disable other boot recorders.
-4. Install the supplied validation ZIP using Magisk → Modules → Install from storage.
-5. The new folder is `Download/TS18-Validation-v3.7.0/`. The v3.6.0 and v3.6.1 results remain separate. This is a repository-derived collector, not the unrecovered v3.6.1 source.
-6. Reboot. From the first visible HOME, recording should start automatically once Download is
-   mounted. Up to seven consecutive 45-second clips cover the approximately five-minute run.
-   Encoder start/stop gaps are logged; continuous coverage is a goal, not an assumed result.
+2. Confirm all three installed APK hashes match `expected-apks.tsv`. Keep known-good backups and
+   verify module recovery before installation. Stop on a mismatch. Avoid other boot recorders.
+3. The ZIP uses the same module ID as v3.7.0. Preserve the previous ZIP and settings. Install
+   only during a parked maintenance window with verified recovery via Magisk → Modules.
+4. Output goes to shared `Download/TS18-Validation-v3.8.0/`. Earlier results and preferences
+   stay separate. For **no screen capture**, set `CAPTURE_MODE=logs_only` in that folder's
+   `CAPTURE_MODE.conf` before the first boot. Keep sensitive screens closed and files private.
+5. On each of the next three distinct boots the default startup mode requests up to three silent
+   45-second clips after verified storage admission and SurfaceFlinger readiness. Earlier frames,
+   encoder gaps and failed segments may be missing. Logs continue for up to 295 seconds.
+   Preflight, snapshots and the task observer wait 90 seconds. An interrupted boot uses a slot.
+   ACC wake in the same boot does not use another slot. The module never reboots the unit.
+6. To stop future captures disable the module in Magisk before the next boot. Preserve the output
+   folder and counters. Removing them while enabled may rearm collection. Restore the prior
+   verified module only during an authorised recovery window.
 
 ## Phase 2 — Boot 1: Music and initial readiness
 
@@ -33,7 +40,7 @@ Recordings are silent. Your notes establish whether the right track/station was 
 
 ## Phase 3 — Boot 2: Maps presentation
 
-1. Reboot. This creates the second boot-ID run. Its first 90 seconds after capture admission retain logs but defer recorder, preflight and periodic task probes. Leave HOME untouched during this comparison. After the recorder starts, test Maps.
+1. On the second distinct boot, let HOME settle and watch for automatic Maps presentation. Startup mode records this interval. For a quiet comparison select `CAPTURE_MODE=validation` before boot 2 and leave HOME untouched for the initial 90 seconds after capture admission.
 2. Set a route and press START. Note whether normal compact HOME presentation appears without Retry.
 3. Press the launcher's bottom navigation icon for fullscreen Maps; press SystemUI HOME to
    return to the dashboard. Repeat ten times if the transitions remain healthy.
@@ -95,7 +102,7 @@ incident is UNKNOWN, not a pass. If it cannot be reproduced, skip this optional 
 
 1. Add your observations to `MY-OBSERVATIONS.txt`: boot/run, action, approximate time and audible/
    visible result. Note any manual app launch, force-stop or recovery intervention.
-2. Wait for all relevant `READY-TO-UPLOAD-...` files. Copy the entire v3.7.0 output folder to USB
+2. Wait for all relevant `READY-TO-UPLOAD-...` files. Copy the entire v3.8.0 output folder to USB
    using your file manager. Do not move/delete the only copy.
 3. Keep all numbered `.tar.gz.part-000` through the final numbered part and their MANIFEST.
    These are pieces of one archive, not separate ZIP files. Copy follow-up folders separately;
