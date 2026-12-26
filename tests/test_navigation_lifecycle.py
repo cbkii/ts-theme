@@ -848,6 +848,17 @@ class NavigationLifecycleTest(unittest.TestCase):
         self.assertEqual('0', state['commands'][0][-1])
         self.assertFalse(any(c[0]=='start' or c[:2]==['task','focus'] for c in state['commands']))
 
+    def test_departure_rechecks_the_current_maps_activity(self):
+        for top, expected in [('settings.SettingsActivity', 'USER_ACTIVITY'),
+                              ('SplashActivity', 'BOOTSTRAP_PENDING')]:
+            with self.subTest(top=top):
+                result, state = self.run_helper(
+                    ['background-fullscreen', '0', 'app.organicmaps.incar', '42',
+                     'com.cbkii.ts18launcher', '7', '1'],
+                    bridge_available=True, focus=99, nav_component='app.organicmaps.' + top)
+                self.assertIn(expected, result.stdout)
+                self.assertEqual([], state['commands'])
+
     def test_home_return_cancels_stale_departure(self):
         result, state = self.run_helper(['background-fullscreen','0','app.organicmaps.incar','42',
              'com.cbkii.ts18launcher','7','0'], bridge_available=True, focus=7)

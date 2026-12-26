@@ -58,6 +58,10 @@ public final class NavTaskBridge {
                 if (observed.foreignTop) throw new IllegalStateException("LEGITIMATE_FOREIGN_ACTIVITY");
                 if ("unknown".equals(observed.component))
                     throw new IllegalStateException("TOP_ACTIVITY_UNOBSERVED");
+                // Background promotion must not resize a Maps screen opened since
+                // the shell snapshot. Recheck the top Activity at the mutation.
+                if ("mode".equals(action) && mode == 1 && !toTop && "app.organicmaps.incar".equals(pkg))
+                    requireMap(observed);
                 if ("verify-fullscreen".equals(action)) {
                     requireFullscreenGeometry(observed);
                 } else if ("clear-fullscreen-bounds".equals(action)) {

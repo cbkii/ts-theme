@@ -102,7 +102,7 @@ class ControllerRecoveryTests(unittest.TestCase):
             (package / 'FakeBackend.java').write_text(r'''package com.cbkii.ts18launcher;
 class RawFreeformTaskBackend implements NavigationSurfaceBackend {
 static boolean pendingThenReady;static String coldPolicy="";public void setColdLaunchPolicy(String p){coldPolicy=p;}
-static int presents,resumes,verifies,fullscreens,statuses,departures,suspends,homeReturns,returnedTask;static long deadline;static boolean delayed,holdFullscreen,peerResume,peerVerify,holdStatus;static Callback held,heldStatus;static String fullscreenCode="ROOT_UNAVAILABLE";static long workMs;static String first="TASK_OBSERVATION_UNCERTAIN";static boolean resumeMiss,alwaysMiss,bootstrapMode,statusAbsentOnce,resumeUserActivity,verifyHidden;static String statusTop;
+static int presents,resumes,verifies,fullscreens,statuses,departures,suspends,homeReturns,returnedTask;static long deadline;static boolean externalGuard,delayed,holdFullscreen,peerResume,peerVerify,holdStatus;static Callback held,heldStatus;static String fullscreenCode="ROOT_UNAVAILABLE";static long workMs;static String first="TASK_OBSERVATION_UNCERTAIN";static boolean resumeMiss,alwaysMiss,bootstrapMode,statusAbsentOnce,resumeUserActivity,verifyHidden;static String statusTop;
 RawFreeformTaskBackend(android.app.Activity a){}public void setDeadline(long d){deadline=d;}public String label(){return "fake";}
 static NavigationHelperResult good(){return NavigationHelperResult.parse("OK code=RESUMED_NATIVE user=0 task=42 stack=4 package=app.organicmaps.incar component=app.organicmaps.incar/app.organicmaps.MwmActivity display=0 windowingMode=5 bounds=0,100,1100,700 visible=1 drawn=1");}
 public void present(String p,String c,NavigationWindowBounds b,int t,int id,Callback cb){presents++;if(delayed){held=cb;return;}android.os.SystemClock.now=Math.min(deadline,android.os.SystemClock.now+workMs);
@@ -122,9 +122,9 @@ if(resumeMiss){resumeMiss=false;cb.onResult(NavigationHelperResult.failure("FORE
 public void status(String p,int t,Callback cb){statuses++;if(holdStatus){heldStatus=cb;return;}if(presents==0){cb.onResult(NavigationHelperResult.failure("TASK_NOT_FOUND",""));return;}if(statusAbsentOnce){statusAbsentOnce=false;cb.onResult(NavigationHelperResult.failure("TASK_NOT_FOUND",""));return;}android.os.SystemClock.now=Math.min(deadline,android.os.SystemClock.now+workMs);if(statusTop!=null&&!alwaysMiss&&!bootstrapMode){cb.onResult(NavigationHelperResult.parse(good().raw.replace("app.organicmaps.incar/app.organicmaps.MwmActivity",statusTop)));return;}cb.onResult(alwaysMiss?NavigationHelperResult.failure(first,""):bootstrapMode?NavigationHelperResult.parse(good().raw.replace("windowingMode=5","windowingMode=1").replace("bounds=0,100,1100,700","bounds=0,0,0,0")):good());}
 public void fullscreen(String p,String c,int t,Callback cb){fullscreens++;if(pendingThenReady){if(fullscreens==1){cb.onResult(NavigationHelperResult.failure("LAUNCH_PENDING",""));return;}if(!"manual".equals(coldPolicy)){cb.onResult(NavigationHelperResult.failure("AUTOSTART_DISABLED_OR_UNAVAILABLE",""));return;}fullscreenCode="SUCCESS";}if(holdFullscreen){held=cb;return;}cb.onResult(("SUCCESS".equals(fullscreenCode)||"BAD_BOUNDS".equals(fullscreenCode))?NavigationHelperResult.parse(good().raw.replace("windowingMode=5","windowingMode=1").replace("bounds=0,100,1100,700","BAD_BOUNDS".equals(fullscreenCode)?"bounds=0,100,1100,700":"bounds=0,0,1280,720 geometry=fullscreen")):NavigationHelperResult.failure(fullscreenCode,""));}
 public void returnHome(String p,int task,String h,int ht,Callback cb){homeReturns++;returnedTask=task;cb.onResult(NavigationHelperResult.failure("RETURN_HOME_REFUSED","platform boundary"));}
-public void backgroundFullscreen(String p,int t,String h,int ht,boolean e,Callback cb){departures++;cb.onResult(good());}
-public void suspend(String p,int t,String h,int ht,Callback cb){suspends++;cb.onResult(good());}public void destroy(){}
-static void reset(){android.os.SystemClock.now=1000;pendingThenReady=false;CompactStartupClient.Snapshot.fresh=true;CompactStartupClient.next=CompactStartupClient.Snapshot.known();coldPolicy="";presents=resumes=verifies=fullscreens=statuses=departures=suspends=homeReturns=returnedTask=0;delayed=holdFullscreen=peerResume=peerVerify=holdStatus=false;held=heldStatus=null;TestingProfiles.nav="N1";fullscreenCode="ROOT_UNAVAILABLE";android.app.Activity.focused=true;alwaysMiss=resumeMiss=bootstrapMode=statusAbsentOnce=resumeUserActivity=verifyHidden=false;statusTop=null;first="TASK_OBSERVATION_UNCERTAIN";
+public void backgroundFullscreen(String p,int t,String h,int ht,boolean e,Callback cb){departures++;externalGuard=e;cb.onResult(good());}
+public void suspend(String p,int t,String h,int ht,Callback cb){suspends++;if(delayed){held=cb;return;}cb.onResult(good());}public void destroy(){}
+static void reset(){android.os.SystemClock.now=1000;pendingThenReady=false;CompactStartupClient.Snapshot.fresh=true;CompactStartupClient.next=CompactStartupClient.Snapshot.known();coldPolicy="";presents=resumes=verifies=fullscreens=statuses=departures=suspends=homeReturns=returnedTask=0;externalGuard=delayed=holdFullscreen=peerResume=peerVerify=holdStatus=false;held=heldStatus=null;TestingProfiles.nav="N1";fullscreenCode="ROOT_UNAVAILABLE";android.app.Activity.focused=true;alwaysMiss=resumeMiss=bootstrapMode=statusAbsentOnce=resumeUserActivity=verifyHidden=false;statusTop=null;first="TASK_OBSERVATION_UNCERTAIN";
 NavigationProvider.launches=0;MediaEventTrace.events.clear();workMs=0;android.view.View.jobs.clear();}}
 ''')
             (package / 'Harness.java').write_text(r'''package com.cbkii.ts18launcher;
@@ -186,6 +186,30 @@ public static void main(String[] args)throws Exception{
  c.openLauncherOverlay(()->{});int[] external={0};c.launchAfterSuspension(()->external[0]++);
  RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());android.view.View.drain();
  check(external[0]==1&&RawFreeformTaskBackend.suspends==0&&p.configured==0,"obsolete drawer parking stole external app focus");c.destroy();
+ // The drawer parking watchdog can expire after HOME stopped. No replay or null backend.
+ RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
+ RawFreeformTaskBackend.delayed=true;c.openLauncherOverlay(()->{});c.onHomeStopped();android.view.View.drain();
+ RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());
+ check(RawFreeformTaskBackend.suspends==1&&RawFreeformTaskBackend.departures==0,"uncertain parking replayed after timeout");c.destroy();
+ // A stronger HOME stop supersedes the delayed focus-loss check.
+ RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
+ android.app.Activity.focused=false;c.onHomeFocusLost();c.onHomeStopped();android.view.View.drain();
+ check(RawFreeformTaskBackend.departures==1,"focus timer duplicated HOME departure");c.destroy();
+ // An external app can win focus before an already admitted N2 callback identifies Maps.
+ RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.delayed=true;
+ p=new NativeNavigationPanel();c=start(p);c.launchAfterSuspension(()->{});c.onHomeStopped();
+ RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());android.view.View.drain();
+ check(RawFreeformTaskBackend.departures==1&&RawFreeformTaskBackend.externalGuard&&RawFreeformTaskBackend.suspends==0&&p.configured==0,"late compact task left over external app");c.destroy();
+ for(String invalid:new String[]{"settings.SettingsActivity","UnknownActivity","SplashActivity"}){
+   RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.delayed=true;
+   p=new NativeNavigationPanel();c=start(p);c.launchAfterSuspension(()->{});c.onHomeStopped();
+   RawFreeformTaskBackend.held.onResult(NavigationHelperResult.parse(RawFreeformTaskBackend.good().raw.replace("MwmActivity",invalid)));
+   android.view.View.drain();check(RawFreeformTaskBackend.departures==0,"external departure touched "+invalid);c.destroy();
+ }
+ RawFreeformTaskBackend.reset();TestingProfiles.nav="N2";RawFreeformTaskBackend.delayed=true;
+ p=new NativeNavigationPanel();c=start(p);c.launchAfterSuspension(()->{});c.onHomeStopped();c.onHomeVisible(true);
+ RawFreeformTaskBackend.delayed=false;RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());android.view.View.drain();
+ check(RawFreeformTaskBackend.departures==0,"late callback expanded Maps after HOME returned");c.destroy();
  // A successful fullscreen goal is complete; a resumed HOME without onStop may compact again.
  RawFreeformTaskBackend.reset();p=new NativeNavigationPanel();c=start(p);android.view.View.drain();
  RawFreeformTaskBackend.fullscreenCode="SUCCESS";c.openFullscreen(null);c.onHomeVisible(true);android.view.View.drain();

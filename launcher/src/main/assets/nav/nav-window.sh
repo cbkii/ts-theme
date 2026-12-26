@@ -807,7 +807,7 @@ resolve_launch_claim_if_ready() {
   clear_launch_claim
 }
 
-require_bootstrap_ready() {
+require_map_activity() {
   [ "$DISPLAY_ID" = 0 ] || fail DISPLAY_MISMATCH
   [ "$TASK_COMPONENT" != unknown ] || fail COMPONENT_UNKNOWN
   case "$PKG:$TASK_COMPONENT" in
@@ -818,6 +818,10 @@ require_bootstrap_ready() {
     # using a healthy task: report it distinctly so it is never repaired or latched.
     app.organicmaps.incar:*) PHASE=user-activity; fail USER_ACTIVITY ;;
   esac
+}
+
+require_bootstrap_ready() {
+  require_map_activity
   # Every supported package resolves its accepted-launch claim on validated task
   # identity; Organic Maps must additionally have advanced past bootstrap.
   resolve_launch_claim_if_ready
@@ -1291,6 +1295,9 @@ case "$action" in
     wanted_task="$TASK_ID"
     [ "$DISPLAY_ID" = 0 ] || fail DISPLAY_MISMATCH
     if [ "$action" = background-fullscreen ]; then
+      # A late HOME callback may name a task that has since opened Settings.
+      # Do not consume a cold-launch claim while checking a departure.
+      if [ "$PKG" = app.organicmaps.incar ]; then require_map_activity; fi
       home_pkg="${5:-}"
       home_task="${6:-0}"
       external_only="${7:-0}"

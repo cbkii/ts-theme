@@ -423,6 +423,8 @@ final class NavigationWindowController {
 
     void onHomeStopped() {
         if (state == State.DESTROYED) return;
+        focusGeneration++; // onStop supersedes the pending focus-only departure.
+        pendingSuspendReason = ""; // A hidden drawer must not park a task by focusing HOME.
         homeStopped = true; internalHomeStop = startupPresentationLease != null || normalBootstrapInFlight;
         externalLaunchGeneration++;
         // Nothing outstanding needs Maps' evidence while HOME is hidden; its own notifications
@@ -443,7 +445,7 @@ final class NavigationWindowController {
         reconcileStartupEvidence();
         final int generation = ++focusGeneration;
         activity.getWindow().getDecorView().postDelayed(() -> {
-            if (state == State.DESTROYED || generation != focusGeneration
+            if (state == State.DESTROYED || homeStopped || generation != focusGeneration
                     || activity.hasWindowFocus() || state == State.FULLSCREEN_HANDOFF) return;
             requestDeparture(true);
         }, 300L);
@@ -466,7 +468,9 @@ final class NavigationWindowController {
         final int task = departureTaskId;
         final boolean externalOnly = departureExternalOnly;
         pendingDeparture = false;
-        if (!hasManagedNativeTask() || !pkg.equals(activePackage) || task != activeTaskId) {
+        // A timed-out operation destroys the backend but retains the task hint. Its
+        // outcome is unknown. Drop queued maintenance instead of replaying or crashing.
+        if (backend == null || !hasManagedNativeTask() || !pkg.equals(activePackage) || task != activeTaskId) {
             Log.i(TAG, "Discarded HOME departure after task authority changed");
             drainPendingWork();
             return;
@@ -802,6 +806,18 @@ final class NavigationWindowController {
         panel.showStarting(label(pkg), acquisition ? "Acquiring one configured task · transaction " + operation : "Repairing task " + taskHint + " · transaction " + operation);
         consumeExplicitDispatch(operation);
         backend.present(pkg, component, target, taskHint, operation, result -> {
+            // An external launch can stop HOME before the first compact result names its
+            // task. Queue only an exact, successful map for the existing foreground guard.
+            // The stale presentation itself must still be discarded by finishOperation.
+            if (operation == activeOperationId && operationPresentationEpoch != presentationEpoch
+                    && homeStopped && !internalHomeStop && !hasManagedNativeTask()
+                    && desiredPresentation == Presentation.BACKGROUND_FULLSCREEN
+                    && NavigationProvider.ORGANIC_MAPS_INCAR.equals(pkg)
+                    && acceptWindowedResult(result, pkg, target, taskHint)
+                    && NavigationTaskStage.MAP.equals(NavigationTaskStage.of(result.component))) {
+                retainObservedTask(result, pkg);
+                requestDeparture(true);
+            }
             if (!finishOperation(operation, result, pkg)) return;
             if ("USER_ACTIVITY".equals(result.code)) {
                 // A task can first appear between discovery and admission. The shell
