@@ -877,6 +877,56 @@ move_task_fullscreen() {
   run_bridge clear-fullscreen-bounds "$pkg" "$wanted_task" 1 0 >"$LAUNCH_OUTPUT" 2>&1 || fail FULLSCREEN_GEOMETRY_UNCONFIRMED
   require_foreground_task "$wanted_task" FULLSCREEN_NOT_FOREGROUND
   verify_fullscreen_geometry "$pkg" "$wanted_task"
+  if [ "$pkg" = app.organicmaps.incar ] && [ "$TASK_COMPONENT" = app.organicmaps.incar/app.organicmaps.MwmActivity ]; then
+    verify_fullscreen_input
+  fi
+}
+
+# API 29 can report a full task and WMS frame after a relaunch while InputDispatcher
+# still has the compact frame at (0,0). Only the foreground map needs input focus.
+# Consume the complete dump in memory. Never save other windows or input history.
+verify_fullscreen_input() {
+  GEOMETRY=unknown
+  PHASE=fullscreen-input
+  input_attempt=0
+  while [ "$input_attempt" -lt 3 ]; do
+    check_deadline
+    input_result=$(
+      { bounded dumpsys input 2>/dev/null && printf '\nTS18_INPUT_COMPLETE\n'; } |
+        awk -v user="$ANDROID_USER" -v component="$TASK_COMPONENT" -v bounds="$TASK_BOUNDS" '
+          BEGIN {
+            split(bounds, b, ",")
+            expected = "frame=[" b[1] "," b[2] "][" b[3] "," b[4] "],"
+            owner = " u" user " " component "}\047,"
+          }
+          /name=\047Window\{/ && /, displayId=0,/ && /, hasFocus=true,/ {
+            focused++
+            if (!index($0, owner) || !index($0, ", visible=true,") ||
+                !index($0, ", canReceiveKeys=true,") || !index($0, ", paused=false,")) next
+            if ($0 !~ /, frame=\[-?[0-9]+,-?[0-9]+\]\[-?[0-9]+,-?[0-9]+\],/) next
+            valid++
+            if (index($0, ", " expected)) matches++
+          }
+          /^TS18_INPUT_COMPLETE$/ {complete=1}
+          END {
+            if (!complete || focused != 1 || valid != 1) print "unknown"
+            else print (matches == 1 ? "ready" : "mismatch")
+          }'
+    )
+    case "$input_result" in
+      ready)
+        require_foreground_task "$fullscreen_task" FULLSCREEN_NOT_FOREGROUND
+        GEOMETRY=fullscreen
+        return 0 ;;
+      mismatch) ;;
+      *) fail FULLSCREEN_INPUT_UNCONFIRMED ;;
+    esac
+    # Give an in-flight surface replacement time to publish its new input handle.
+    # No second mode request, focus mutation, Activity start or route delivery.
+    input_attempt=$((input_attempt + 1))
+    [ "$input_attempt" -ge 3 ] || sleep 0.15
+  done
+  fail FULLSCREEN_INPUT_MISMATCH
 }
 
 verify_fullscreen_geometry() {

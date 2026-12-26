@@ -25,6 +25,21 @@ cmd = Path(sys.argv[0]).name
 a = sys.argv[1:]
 if cmd == 'id': print(0)
 elif cmd == 'dumpsys':
+    if a[0] == 'input':
+        if s.get('missing_input'): sys.exit(0)
+        component = s.get('input_component', 'app.organicmaps.incar/app.organicmaps.MwmActivity')
+        if '/' not in component: component = 'app.organicmaps.incar/' + component
+        frame = s.get('input_frame', '[0,0][1280,720]')
+        if s.get('input_frames'):
+            frame = s['input_frames'].pop(0)
+            write_state(s)
+        row = ("  2: name='Window{abcd u0 " + component + "}', displayId=0, portalToDisplayId=-1, "
+               "paused=false, hasFocus=true, hasWallpaper=false, visible=true, canReceiveKeys=true, "
+               "flags=0x81810120, type=0x00000001, layer=0, frame=" + frame + ", globalScale=1.000000")
+        if s.get('unfocused_input'): row = row.replace('hasFocus=true', 'hasFocus=false')
+        print(row)
+        if s.get('duplicate_input'): print(row)
+        sys.exit(1 if s.get('truncated_input') else 0)
     if a[0] == 'window':
         focus_component = ('app.organicmaps.incar/app.organicmaps.MwmActivity' if s['focus'] == 42 else 'com.cbkii.ts18launcher/.HomeAlias')
         print('mCurrentFocus=Window{fake u0 ' + focus_component + '}')
@@ -506,6 +521,34 @@ class NavigationLifecycleTest(unittest.TestCase):
         result, state = self.run_helper(['fullscreen','0','app.organicmaps.incar','42'], bridge_available=True)
         self.assertEqual(0, result.returncode, result.stdout)
         self.assertEqual([0,0,1280,720], state['bounds'])
+
+    def test_fullscreen_rejects_stale_input_after_task_and_window_expand(self):
+        result, state = self.run_helper(['fullscreen','0','app.organicmaps.incar','42'],
+            bridge_available=True, input_frame='[0,0][1131,561]')
+        self.assertEqual([0,0,1280,720], state['bounds'])
+        self.assertIn('FAIL code=FULLSCREEN_INPUT_MISMATCH', result.stdout)
+        self.assertNotIn('geometry=fullscreen', result.stdout)
+        self.assertEqual(0, state['start_dispatches'])
+        self.assertEqual(1, sum(c[:2] == ['bridge','mode'] for c in state['commands']))
+
+    def test_fullscreen_waits_for_new_input_without_repeating_mode_or_launch(self):
+        result, state = self.run_helper(['fullscreen','0','app.organicmaps.incar','42'],
+            bridge_available=True, input_frames=['[0,0][1131,561]', '[0,0][1280,720]'])
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertIn('OK code=FULLSCREEN', result.stdout)
+        self.assertEqual([], state['input_frames'])
+        self.assertEqual(0, state['start_dispatches'])
+        self.assertEqual(1, sum(c[:2] == ['bridge','mode'] for c in state['commands']))
+
+    def test_foreground_fullscreen_requires_one_complete_focused_input_record(self):
+        for extra in (dict(missing_input=True), dict(unfocused_input=True),
+                      dict(duplicate_input=True), dict(truncated_input=True),
+                      dict(input_component='other.app/.Activity')):
+            with self.subTest(extra=extra):
+                result, state = self.run_helper(['fullscreen','0','app.organicmaps.incar','42'],
+                    bridge_available=True, **extra)
+                self.assertIn('FAIL code=FULLSCREEN_INPUT_UNCONFIRMED', result.stdout)
+                self.assertEqual(0, state['start_dispatches'])
 
     def test_fullscreen_rejects_mode_only_success_with_compact_bounds(self):
         result, state = self.run_helper(['fullscreen','0','app.organicmaps.incar','42'],
