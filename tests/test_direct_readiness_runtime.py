@@ -112,7 +112,6 @@ class ActivityHarness {
     int notices;
     void showMediaCommandMessage(String m) { notices++; }
     int mediaStatusGeneration=1, stages, failures;
-    boolean mediaStatusActive;
     Harness.Rig rig = new Harness.Rig("com.tw.media");
     ActivityHarness mediaFacade() { return this; }
     MediaEngine engine(MediaSourceKey k) { return MediaEngine.DIRECT; }

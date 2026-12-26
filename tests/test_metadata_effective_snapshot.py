@@ -51,12 +51,12 @@ static String packageFor(android.content.Context c,String k){return "com.tw.medi
 public class Harness{static String primary(MediaMetadataView v)throws Exception{java.lang.reflect.Field f=MediaMetadataView.class.getDeclaredField("primary");f.setAccessible(true);return ((android.widget.TextView)f.get(v)).text;}
 static void check(boolean b){if(!b)throw new AssertionError("effective ticker pipeline");}
 static void feed(MediaMetadataView v,MediaListenerService.Snapshot s,String source)throws Exception{
-try{MediaMetadataView.class.getDeclaredMethod("setSnapshot",MediaListenerService.Snapshot.class,String.class).invoke(v,s,source);}
-catch(NoSuchMethodException e){v.setMetadata(s.title,s.artist);}}
+v.setSnapshot(s,source);}
 public static void main(String[] a)throws Exception{
 MediaMetadataView v=new MediaMetadataView(new android.content.Context());
 feed(v,new MediaListenerService.Snapshot("com.tw.media","Track","Artist"),"music");check(primary(v).equals("Track"));
-v.setMetadata("Preparing Music…","readiness");check(primary(v).equals("Track"));
+v.setStatus("Unavailable","Retry");check(primary(v).equals("Unavailable"));
+v.setStatus("","");check(primary(v).equals("Track"));
 feed(v,new MediaListenerService.Snapshot("com.navimods.radio","Radio","FM"),"radio");check(primary(v).equals("FM"));
 check(RadioMetadataResolver.started);
 v.windowVisibility=8;v.onWindowVisibilityChanged(8);check(!RadioMetadataResolver.started);

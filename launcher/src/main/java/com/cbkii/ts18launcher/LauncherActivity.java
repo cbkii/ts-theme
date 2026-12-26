@@ -81,7 +81,6 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     private boolean styledMediaRadioActive, styledMediaRadioOnRight;
     private String styledMediaMode, styledMediaAccent;
     private Configuration styledMediaConfiguration;
-    private boolean mediaStatusActive;
     private android.widget.Toast mediaCommandToast;
     private int mediaStatusGeneration;
     private String mediaRadioPackage = "";
@@ -150,7 +149,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         buildRail();
         buildRadioPanel();
         buildMusicPanel();
-        mediaText = metadataView("Music", "");
+        mediaText = new MediaMetadataView(this);
         mediaText.setClickable(false);
         mediaText.setFocusable(false);
         mediaText.setLongClickable(false);
@@ -311,7 +310,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         mediaRefreshHandler.removeCallbacks(retentionExpiry);
         // A masked source transaction temporarily stops HOME but still owns its original Play.
         boolean maskedHandoff = readinessLoader != null && readinessLoader.ownsMask();
-        if (!maskedHandoff) { mediaStatusGeneration++; mediaStatusActive = false; }
+        if (!maskedHandoff) mediaStatusGeneration++;
         ProcessMediaSessionMonitor.setVisible(this, false);
         ProcessMediaSessionMonitor.removeObserver(this);
         MediaListenerService.removeObserver(this);
@@ -388,7 +387,6 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         if (current == mediaBootstrapper && radioPackage.equals(mediaRadioPackage)
                 && musicPackage.equals(mediaMusicPackage)) return;
         mediaStatusGeneration++;
-        mediaStatusActive = false;
         resetMediaBootstrapper();
     }
 
@@ -579,7 +577,6 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         StartupReadinessCoordinator.get(this).onExplicitSource(packageName);
         directFailureKey = null;
         directFailureText = "";
-        mediaStatusActive = true;
         // Reconciliation and selection are part of the original tap budget too.
         if (mediaFacade().engine(key) == MediaEngine.DIRECT
                 && android.os.SystemClock.elapsedRealtime() >= deadline) {
@@ -612,7 +609,6 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
             ProcessMediaSessionMonitor.refresh(this);
             MediaListenerService.refreshActiveSessions();
             if (result.settledWithoutError()) {
-                mediaStatusActive = false;
                 updateLabels();
                 // A sent Play that never produced playback must not end in silence.
                 if (wantedPlay && result.silentPlayExpiry())
@@ -649,7 +645,6 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
             MediaSourceState current = mediaFacade().state(key);
             if (mediaFacade().engine(key) == MediaEngine.DIRECT && current.playing()
                     && packageName.equals(current.packageName) && current.sessionIdentity != null) {
-                mediaStatusActive = false;
                 MediaEventTrace.record("readiness", "playing-after-unconfirmed-setup", packageName);
                 updateLabels();
                 return;
@@ -672,7 +667,6 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         if (message != null && !message.isEmpty()) showMediaCommandMessage(message);
         mediaRefreshHandler.postDelayed(() -> {
             if (generation != mediaStatusGeneration) return;
-            mediaStatusActive = false;
             directFailureText = "";
             updateLabels();
         }, MEDIA_STATUS_MS);
@@ -717,12 +711,6 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         AutomotiveUi.styleTransportButton(this, button, primary);
         button.setEnabled(true);
         return button;
-    }
-
-    private MediaMetadataView metadataView(String title, String subtitle) {
-        MediaMetadataView view = new MediaMetadataView(this);
-        view.setMetadata(title, subtitle);
-        return view;
     }
 
     private LinearLayout.LayoutParams fixed(int widthPx) {
@@ -812,34 +800,17 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
             genericSnapshot = emptyMediaSnapshot();
         boolean tickerRadio = MediaSelection.RADIO.equals(mediaSelection.displayed());
         mediaText.setSnapshot(tickerRadio ? radioSnapshot : genericSnapshot, mediaSelection.displayed());
-        String radioPackage = RadioProvider.resolvePackage(this);
-        String radioLabel = AppResolver.labelFor(this, radioPackage, radioPackage.isEmpty() ? "Set radio" : "Radio");
-        updatePlaybackButton(radioPlayPause, radioSnapshot, getString(R.string.media_source_radio));
-        setMediaButtonsReady(radioPrevious, radioPlayPause, radioNext);
-        if (!MediaListenerService.hasNotificationAccess(this)) {
-            if (!mediaStatusActive) {
-                if (MediaSelection.MUSIC.equals(mediaSelection.displayed()))
-                    mediaText.setMetadata("Media access required", "Use Settings gear · Notification access");
-                else mediaText.setMetadata(radioLabel, "Radio");
-            }
+        // Render each control once from its owning engine. Enabling legacy
+        // controls first would briefly re-enable unavailable direct commands.
+        MediaFeatureFacade facade = mediaFacade();
+        if (facade.engine(MediaSourceKey.RADIO) != MediaEngine.DIRECT) {
+            updatePlaybackButton(radioPlayPause, radioSnapshot, getString(R.string.media_source_radio));
+            setMediaButtonsReady(radioPrevious, radioPlayPause, radioNext);
+        }
+        if (facade.engine(MediaSourceKey.MUSIC) != MediaEngine.DIRECT) {
             updatePlaybackButton(playPause, genericSnapshot, getString(R.string.media_source_music));
             setMediaButtonsReady(mediaPrevious, playPause, mediaNext);
-            applyDirectSourcePresentation();
-            updateMediaPresentation();
-            return;
         }
-        String fallback = configuredMusicPackage();
-        String sourcePackage = genericSnapshot.packageName.isEmpty() ? fallback : genericSnapshot.packageName;
-        String sourceLabel = AppResolver.labelFor(this, sourcePackage,
-                sourcePackage.isEmpty() ? "No active media session" : sourcePackage);
-        boolean showRadio = MediaSelection.RADIO.equals(mediaSelection.displayed());
-        MediaListenerService.Snapshot displayed = showRadio ? radioSnapshot : genericSnapshot;
-        String label = showRadio ? radioLabel : sourceLabel;
-        if (!mediaStatusActive) {
-            mediaText.setMetadata(primaryMetadata(displayed, label), secondaryMetadata(displayed, label));
-        }
-        updatePlaybackButton(playPause, genericSnapshot, getString(R.string.media_source_music));
-        setMediaButtonsReady(mediaPrevious, playPause, mediaNext);
         applyDirectSourcePresentation();
         updateMediaPresentation();
     }
@@ -862,31 +833,32 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
             previous.setEnabled(DirectMediaPresentation.skipEnabled(state, false));
             next.setEnabled(DirectMediaPresentation.skipEnabled(state, true));
             button.setEnabled(DirectMediaPresentation.playPauseEnabled(state));
-            if (state.live() && state.nativeState == android.media.session.PlaybackState.STATE_NONE
-                    && (state.actions & (android.media.session.PlaybackState.ACTION_PLAY
-                        | android.media.session.PlaybackState.ACTION_PLAY_PAUSE)) != 0L) {
-                button.setTag(R.drawable.ic_play);
-                button.setImageResource(R.drawable.ic_play);
-            }
             String sourceName = getString(key == MediaSourceKey.RADIO
                     ? R.string.media_source_radio : R.string.media_source_music);
-            if (!state.live()) {
-                String reason = DirectMediaPresentation.absentText(state);
-                boolean retained = retainingText(key);
-                // Startable shows Play, an attempt in progress shows connecting, and only a source
-                // that cannot be started from here shows unavailable.
-                int icon = state.starting ? R.drawable.ic_media_connecting
-                        : state.startable ? R.drawable.ic_play : R.drawable.ic_media_unavailable;
-                button.setTag(icon);
-                button.setImageResource(icon);
-                button.setContentDescription(sourceName + ". " + reason);
-                if (key == displayedKey && !retained) {
-                    status = state.packageName.isEmpty() ? sourceName
-                            : AppResolver.labelFor(this, state.packageName, sourceName);
-                    statusDetail = reason;
-                }
+            if (state.live()) {
+                boolean firstPlay = state.nativeState == android.media.session.PlaybackState.STATE_NONE
+                        && (state.actions & (android.media.session.PlaybackState.ACTION_PLAY
+                            | android.media.session.PlaybackState.ACTION_PLAY_PAUSE)) != 0L;
+                setPlaybackIcon(button, firstPlay ? R.drawable.ic_play
+                        : MediaPlaybackPresentation.icon(state.nativeState));
+                button.setContentDescription(getString(firstPlay ? R.string.media_play_available
+                        : MediaPlaybackPresentation.description(state.nativeState), sourceName));
+                continue;
             }
-            if (!state.live() && key == displayedKey && key == directFailureKey && !directFailureText.isEmpty()) {
+            String reason = DirectMediaPresentation.absentText(state);
+            boolean retained = retainingText(key);
+            // Startable shows Play, an attempt in progress shows connecting, and only a source
+            // that cannot be started from here shows unavailable.
+            int icon = state.starting || state.preparing ? R.drawable.ic_media_connecting
+                    : state.startable ? R.drawable.ic_play : R.drawable.ic_media_unavailable;
+            setPlaybackIcon(button, icon);
+            button.setContentDescription(sourceName + ". " + reason);
+            if (key == displayedKey && !retained) {
+                status = state.packageName.isEmpty() ? sourceName
+                        : AppResolver.labelFor(this, state.packageName, sourceName);
+                statusDetail = reason;
+            }
+            if (key == displayedKey && key == directFailureKey && !directFailureText.isEmpty()) {
                 status = directFailureText;
                 statusDetail = "";
             }
@@ -895,13 +867,15 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     }
 
     private void updatePlaybackButton(ImageButton button, MediaListenerService.Snapshot snapshot, String source) {
-        int icon = MediaPlaybackPresentation.icon(snapshot.state);
-        // A transition must not leave the previous PLAY/PAUSE claim visible during a crossfade.
+        setPlaybackIcon(button, MediaPlaybackPresentation.icon(snapshot.state));
+        button.setContentDescription(getString(MediaPlaybackPresentation.description(snapshot.state), source));
+    }
+
+    private void setPlaybackIcon(ImageButton button, int icon) {
         if (!(button.getTag() instanceof Integer) || ((Integer) button.getTag()) != icon) {
             button.setTag(icon);
             button.setImageResource(icon);
         }
-        button.setContentDescription(getString(MediaPlaybackPresentation.description(snapshot.state), source));
     }
 
     private void updateMediaPresentation() {
@@ -932,18 +906,6 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
 
     private void setMediaButtonsReady(ImageButton... buttons) {
         for (ImageButton button : buttons) if (button != null) button.setEnabled(true);
-    }
-
-    private String primaryMetadata(MediaListenerService.Snapshot snapshot, String fallback) {
-        if (!snapshot.title.isEmpty()) return snapshot.title;
-        if (!snapshot.artist.isEmpty()) return snapshot.artist;
-        return fallback;
-    }
-
-    private String secondaryMetadata(MediaListenerService.Snapshot snapshot, String sourceLabel) {
-        if (!snapshot.title.isEmpty() && !snapshot.artist.isEmpty()) return snapshot.artist;
-        String primary = primaryMetadata(snapshot, sourceLabel);
-        return sourceLabel.equals(primary) ? "" : sourceLabel;
     }
 
     private void openQuick(int index) {

@@ -36,16 +36,16 @@ boolean prepareInteractively(Harness h,String pkg,long d,java.util.function.Cons
 void noteUserInteraction(String name){android.os.SystemClock.now+=70;}}
 class Metadata {void setMetadata(String a,String b){}}
 public class Harness {
-int mediaStatusGeneration;MediaSourceKey directFailureKey;String directFailureText;boolean mediaStatusActive;
+int mediaStatusGeneration;MediaSourceKey directFailureKey;String directFailureText;
 Metadata mediaText=new Metadata();Facade facade=new Facade();Facade mediaFacade(){return facade;}
 static final long TAP_BUDGET_MS=22000, MEDIA_STATUS_MS=1800;
 final MediaSelection mediaSelection=new MediaSelection(MediaSelection.MUSIC);
 final Snapshot radioSnapshot=new Snapshot(),genericSnapshot=new Snapshot();
-String rendered;Runnable pending;
+String rendered;int paints;Runnable pending;
 final Harness mediaRefreshHandler=this,mediaBootstrapper=this;
 void postDelayed(Runnable action,long delay){pending=action;}
 void showMediaCommandMessage(String message){}
-void updateLabels(){rendered=mediaSelection.displayed();}
+void updateLabels(){paints++;rendered=mediaSelection.displayed();}
 long setupMs=150;
 void reconcileMediaConfiguration(){android.os.SystemClock.now+=setupMs;}
 void selectSource(String source){mediaSelection.select(source);updateLabels();}
@@ -83,11 +83,12 @@ for(String outcome:new String[]{"playing","unavailable","foreign","no-token","pa
  if(outcome.equals("foreign"))current.packageName="other";
  if(outcome.equals("no-token"))current.sessionIdentity=null;
  if(outcome.equals("stale"))x.mediaStatusGeneration++;
+ int before=x.paints;
  x.completion.accept(outcome.equals("ready"));
  if(outcome.equals("playing")){
-  check(x.pending==null&&!x.mediaStatusActive&&x.directFailureKey==null,
+  check(x.pending==null&&x.paints==before+1&&x.directFailureKey==null,
         "already-playing session was reported as a permission failure");
- }else if(outcome.equals("stale"))check(x.mediaStatusActive&&x.pending==null,"old callback changed current UI");
+ }else if(outcome.equals("stale"))check(x.paints==before&&x.pending==null&&x.directFailureKey==null,"old callback changed current UI");
  else if(!outcome.equals("ready"))check(x.directFailureKey==MediaSourceKey.RADIO,"unverified source accepted: "+outcome);
  check(x.dispatches==(outcome.equals("ready")?1:0),"unexpected transport after "+outcome);
 }

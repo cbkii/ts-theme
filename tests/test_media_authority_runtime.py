@@ -93,7 +93,7 @@ public void addOnActiveSessionsChangedListener(OnActiveSessionsChangedListener l
         # Resource IDs are distinct so the production presentation policy can be asserted.
         files['com/cbkii/ts18launcher/Doubles.java']=files['com/cbkii/ts18launcher/Doubles.java'].replace('class R{','''class R{static class drawable{static int ic_pause=1,ic_play=2,ic_media_buffering=3,ic_media_connecting=4,ic_media_unknown=5,ic_media_unavailable=6;}static class string{static int media_playing_pause=1,media_paused_play=2,media_buffering_pause=3,media_connecting_pause=4,media_unavailable=5,media_state_unknown=6;}''')
         activity=(SRC/'LauncherActivity.java').read_text()
-        merge='\n'.join(method(activity,x) for x in ('private void updatePlaybackButton(', 'private static MediaListenerService.Snapshot mergeSessionSnapshot(', 'private static MediaListenerService.Snapshot normaliseSnapshot(', 'private static MediaListenerService.Snapshot emptyMediaSnapshot('))
+        merge='\n'.join(method(activity,x) for x in ('private void setPlaybackIcon(', 'private void updatePlaybackButton(', 'private static MediaListenerService.Snapshot mergeSessionSnapshot(', 'private static MediaListenerService.Snapshot normaliseSnapshot(', 'private static MediaListenerService.Snapshot emptyMediaSnapshot('))
         files['com/cbkii/ts18launcher/Harness.java']='''package com.cbkii.ts18launcher;
 import android.widget.ImageButton;import java.util.*;import java.util.concurrent.*;import android.media.*;import android.media.session.*;import android.content.*;import android.os.*;
 public class Harness {

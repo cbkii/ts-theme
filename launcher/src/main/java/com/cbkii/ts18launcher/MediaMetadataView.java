@@ -71,9 +71,6 @@ final class MediaMetadataView extends LinearLayout {
         secondaryRow.invalidate();
     }
 
-    /** Command/readiness diagnostics must never replace now-playing metadata. */
-    void setMetadata(String ignoredTitle, String ignoredContext) { }
-
     /**
      * Truthful state of a source that has nothing to play from: shown instead of metadata until
      * cleared. Passing a null or empty primary clears it. Identical repeats do not re-render.
