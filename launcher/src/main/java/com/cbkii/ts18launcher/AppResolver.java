@@ -104,7 +104,7 @@ final class AppResolver {
             if (label == null || label.length() == 0) return fallback;
             LABELS.put(cacheKey, label.toString());
             return label.toString();
-        } catch (PackageManager.NameNotFoundException e) {
+        } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) {
             return fallback;
         }
     }

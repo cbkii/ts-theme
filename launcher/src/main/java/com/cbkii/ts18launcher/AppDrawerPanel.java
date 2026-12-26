@@ -4,15 +4,9 @@ import com.cbkii.ts18launcher.AppCatalog.Entry;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.content.BroadcastReceiver;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
-import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 import android.graphics.Color;
-import android.graphics.drawable.Drawable;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.Editable;
@@ -33,14 +27,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /** Shared app catalogue, shortcuts and search, hosted by the full-page drawer Activity. */
 @SuppressLint({"SetTextI18n", "ViewConstructor"})
@@ -330,8 +318,7 @@ final class AppDrawerPanel extends android.widget.FrameLayout {
         String needle = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         visibleEntries.clear();
         for (Entry entry : allEntries) {
-            if (needle.isEmpty() || entry.label.toLowerCase(Locale.ROOT).contains(needle)
-                    || entry.packageName.toLowerCase(Locale.ROOT).contains(needle)) visibleEntries.add(entry);
+            if (entry.matches(needle)) visibleEntries.add(entry);
         }
         adapter.notifyDataSetChanged();
     }

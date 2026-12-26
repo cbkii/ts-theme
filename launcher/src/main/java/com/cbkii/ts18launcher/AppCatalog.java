@@ -17,15 +17,16 @@ import android.os.Looper;
 import android.util.LruCache;
 import android.widget.ImageView;
 
-import java.lang.ref.WeakReference;
 import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -34,10 +35,17 @@ import java.util.function.Consumer;
 final class AppCatalog {
     static final class Entry {
         final String packageName, activityName, label;
-        Entry(String pkg, String activity, String label) {
+        private final String target, searchLabel, searchPackage;
+        Entry(String pkg, String activity, String label, String target) {
             this.packageName = pkg; this.activityName = activity; this.label = label;
+            this.target = target;
+            searchLabel = label.toLowerCase(Locale.ROOT);
+            searchPackage = pkg.toLowerCase(Locale.ROOT);
         }
-        String target() { return new ComponentName(packageName, activityName).flattenToString(); }
+        String target() { return target; }
+        boolean matches(String needle) {
+            return needle.isEmpty() || searchLabel.contains(needle) || searchPackage.contains(needle);
+        }
     }
 
     @android.annotation.SuppressLint("StaticFieldLeak") // Application context only.
@@ -57,7 +65,13 @@ final class AppCatalog {
     private final LruCache<String, Bitmap> icons = new LruCache<String, Bitmap>(2 * 1024 * 1024) {
         @Override protected int sizeOf(String key, Bitmap value) { return value.getAllocationByteCount(); }
     };
-    private final Map<String, List<Consumer<Bitmap>>> pendingIcons = new LinkedHashMap<>();
+    // Only the main thread touches subscribers. The serial worker can skip a queued
+    // decode after the last cell has been recycled, without inspecting any Views.
+    private static final class IconRequest {
+        final Set<ImageView> views = Collections.newSetFromMap(new WeakHashMap<>());
+        volatile boolean cancelled;
+    }
+    private final Map<String, IconRequest> pendingIcons = new LinkedHashMap<>();
     private List<Entry> snapshot;
     private boolean loading;
     private int generation, iconEpoch;
@@ -87,6 +101,8 @@ final class AppCatalog {
     void trim() { icons.evictAll(); }
     void invalidate() {
         generation++; iconEpoch++; snapshot = null; icons.evictAll();
+        for (IconRequest request : pendingIcons.values()) request.cancelled = true;
+        pendingIcons.clear();
         revisions.clear(); changedPackages.clear();
         AppResolver.invalidateLabels();
         RadioProvider.invalidate();
@@ -96,7 +112,13 @@ final class AppCatalog {
     private void invalidatePackage(String pkg) {
         generation++; changedPackages.add(pkg);
         revisions.put(pkg, revisions.getOrDefault(pkg, 0) + 1);
-        for (String key : icons.snapshot().keySet()) if (key.startsWith(pkg + ":")) icons.remove(key);
+        String prefix = pkg + ":";
+        for (String key : icons.snapshot().keySet()) if (key.startsWith(prefix)) icons.remove(key);
+        pendingIcons.entrySet().removeIf(item -> {
+            if (!item.getKey().startsWith(prefix)) return false;
+            item.getValue().cancelled = true;
+            return true;
+        });
         AppResolver.invalidateLabels(); RadioProvider.invalidate();
         com.cbkii.ts18launcher.platform.TopwayAdapter.invalidatePackages();
         if (!listeners.isEmpty()) load();
@@ -135,18 +157,27 @@ final class AppCatalog {
         Set<String> seen = new LinkedHashSet<>();
         Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         if (pkg != null) query.setPackage(pkg);
-        try {
-            for (ResolveInfo info : pm.queryIntentActivities(query, 0)) {
-                ActivityInfo activity = info.activityInfo;
-                if (activity != null && pkg != null && !pkg.equals(activity.packageName)) continue;
-                if (!launchable(context, activity) || context.getPackageName().equals(activity.packageName)) continue;
-                ComponentName component = new ComponentName(activity.packageName, activity.name);
-                if (!seen.add(component.flattenToString())) continue;
-                CharSequence label = info.loadLabel(pm);
-                entries.add(new Entry(activity.packageName, activity.name,
-                        label == null ? activity.packageName : label.toString()));
-            }
-        } catch (RuntimeException unavailable) { return entries; }
+        List<ResolveInfo> activities;
+        try { activities = pm.queryIntentActivities(query, 0); }
+        catch (RuntimeException unavailable) { return entries; }
+        if (activities == null) return entries;
+        for (ResolveInfo info : activities) {
+            ActivityInfo activity = info == null ? null : info.activityInfo;
+            if (activity == null || activity.packageName == null || activity.packageName.isEmpty()
+                    || activity.name == null || activity.name.isEmpty()
+                    || (pkg != null && !pkg.equals(activity.packageName))
+                    || context.getPackageName().equals(activity.packageName)) continue;
+            try { if (!launchable(context, activity)) continue; }
+            catch (RuntimeException unavailable) { continue; }
+            String target = new ComponentName(activity.packageName, activity.name).flattenToString();
+            if (!seen.add(target)) continue;
+            String label = activity.packageName;
+            try {
+                CharSequence resolved = info.loadLabel(pm);
+                if (resolved != null && resolved.length() > 0) label = resolved.toString();
+            } catch (RuntimeException unavailable) { /* A disappearing resource affects only this row. */ }
+            entries.add(new Entry(activity.packageName, activity.name, label, target));
+        }
         sort(entries);
         return entries;
     }
@@ -169,21 +200,26 @@ final class AppCatalog {
         int revision = revisions.getOrDefault(pkg, 0);
         int epoch = iconEpoch;
         String key = pkg + ":" + epoch + ":" + revision + ":" + target + ":" + pixels;
+        Object previous = view.getTag(R.id.catalog_icon_target);
+        IconRequest waiting = pendingIcons.get(key);
+        if (key.equals(previous) && waiting != null && waiting.views.contains(view)) return;
+        if (previous instanceof String && !key.equals(previous)) {
+            IconRequest stale = pendingIcons.get(previous);
+            if (stale != null && stale.views.remove(view) && stale.views.isEmpty()) {
+                stale.cancelled = true;
+                pendingIcons.remove(previous);
+            }
+        }
         view.setTag(R.id.catalog_icon_target, key);
         Bitmap cached = icons.get(key);
         if (cached != null) { view.setImageDrawable(new BitmapDrawable(app.getResources(), cached)); return; }
         view.setImageResource(R.drawable.ic_shortcut);
-        WeakReference<ImageView> reference = new WeakReference<>(view);
-        Consumer<Bitmap> deliver = bitmap -> {
-            ImageView image = reference.get();
-            if (image != null && key.equals(image.getTag(R.id.catalog_icon_target)) && bitmap != null)
-                image.setImageDrawable(new BitmapDrawable(app.getResources(), bitmap));
-        };
-        List<Consumer<Bitmap>> waiting = pendingIcons.get(key);
-        if (waiting != null) { waiting.add(deliver); return; }
-        waiting = new ArrayList<>(); waiting.add(deliver); pendingIcons.put(key, waiting);
-        int request = revision;
+        if (waiting != null) { waiting.views.add(view); return; }
+        IconRequest request = new IconRequest();
+        request.views.add(view);
+        pendingIcons.put(key, request);
         worker.execute(() -> {
+            if (request.cancelled) return;
             Bitmap bitmap = null;
             try {
                 ComponentName component = ComponentName.unflattenFromString(target);
@@ -195,13 +231,17 @@ final class AppCatalog {
                 }
                 bitmap = Bitmap.createBitmap(pixels, pixels, Bitmap.Config.ARGB_8888);
                 icon.setBounds(0, 0, pixels, pixels); icon.draw(new Canvas(bitmap));
-            } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) { /* placeholder */ }
+            } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) { bitmap = null; }
             Bitmap result = bitmap;
             main.post(() -> {
-                List<Consumer<Bitmap>> callbacks = pendingIcons.remove(key);
-                if (epoch != iconEpoch || request != revisions.getOrDefault(pkg, 0)) return;
-                if (result != null) icons.put(key, result);
-                if (callbacks != null) for (Consumer<Bitmap> callback : callbacks) callback.accept(result);
+                if (request.cancelled || pendingIcons.get(key) != request) return;
+                pendingIcons.remove(key);
+                if (result == null) return;
+                icons.put(key, result);
+                for (ImageView image : request.views) {
+                    if (key.equals(image.getTag(R.id.catalog_icon_target)))
+                        image.setImageDrawable(new BitmapDrawable(app.getResources(), result));
+                }
             });
         });
     }

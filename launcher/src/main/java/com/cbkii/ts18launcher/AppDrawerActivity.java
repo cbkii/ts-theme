@@ -4,12 +4,8 @@ import com.cbkii.ts18launcher.AppCatalog.Entry;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.content.ComponentName;
 import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 import android.graphics.Color;
-import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -28,12 +24,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 
 @SuppressLint("SetTextI18n")
 public final class AppDrawerActivity extends Activity {
@@ -200,8 +192,7 @@ public final class AppDrawerActivity extends Activity {
         String needle = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         visibleEntries.clear();
         for (Entry entry : allEntries) {
-            if (needle.isEmpty() || entry.label.toLowerCase(Locale.ROOT).contains(needle)
-                    || entry.packageName.toLowerCase(Locale.ROOT).contains(needle)) visibleEntries.add(entry);
+            if (entry.matches(needle)) visibleEntries.add(entry);
         }
         adapter.notifyDataSetChanged();
     }
