@@ -98,6 +98,11 @@ final class LegacyMediaBackend implements MediaBackend {
                     MediaCommandResult.Outcome.FAILED, "Legacy engine is not selected", false, false));
             return;
         }
+        if (action == MediaUserAction.PAUSE || action == MediaUserAction.CANCEL_START) {
+            if (callback != null) callback.onResult(new MediaCommandResult(
+                    MediaCommandResult.Outcome.UNSUPPORTED, "Source engine changed", false, false));
+            return;
+        }
         if (action == MediaUserAction.PLAY) {
             boolean observed = playing(key, packageName);
             if (callback != null) callback.onResult(new MediaCommandResult(observed

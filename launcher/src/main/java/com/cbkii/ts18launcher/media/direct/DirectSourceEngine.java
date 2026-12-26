@@ -302,6 +302,17 @@ public final class DirectSourceEngine {
                 && current.nativeState == PlaybackState.STATE_PLAYING;
     }
 
+    /** Freeze the direction before handover bookkeeping or callbacks can change the session. */
+    MediaUserAction resolvePrimary() {
+        long now = clock.nowMs();
+        if (pendingStart != null && now - pendingStart.createdMs > REPEAT_TAP_MS)
+            return MediaUserAction.CANCEL_START;
+        if (pendingToggle != null && pendingToggle.operation == DirectOperation.PLAY
+                && now - pendingToggle.createdMs > REPEAT_TAP_MS) return MediaUserAction.PAUSE;
+        return live() && DirectOperation.resolvePlayPause(current.nativeState) == DirectOperation.PAUSE
+                ? MediaUserAction.PAUSE : MediaUserAction.PLAY;
+    }
+
     public void command(String expectedPackage, MediaUserAction action, MediaBackend.ResultCallback callback) {
         commandUntil(expectedPackage, action, Long.MAX_VALUE, callback);
     }
@@ -315,19 +326,25 @@ public final class DirectSourceEngine {
             deliver(callback, failed(labels.sourceLabel() + " source changed"));
             return;
         }
+        if (action == MediaUserAction.PLAY_PAUSE) action = resolvePrimary();
+        operationTrace.accept("request", key + " action=" + action + " generation=" + generation
+                + " state=" + (live() ? current.nativeState : -1) + " deadline=" + deadlineElapsedMs);
         callback = boundedCallback(callback, deadlineElapsedMs);
         // A deliberate tap supersedes passive readiness; nothing further is sent for it.
         cancelPrepare();
         // A deliberate second primary tap while a cold Play is still owed is a cancel, not a join.
-        if (action == MediaUserAction.PLAY_PAUSE && pendingStart != null
-                && clock.nowMs() - pendingStart.createdMs > REPEAT_TAP_MS) {
+        if (action == MediaUserAction.CANCEL_START) {
+            if (pendingStart == null) {
+                deliver(callback, failed("No pending Play"));
+                return;
+            }
             endStart(MediaCommandResult.Outcome.FAILED, "Cancelled by a new tap");
             deliver(callback, new MediaCommandResult(MediaCommandResult.Outcome.ACKNOWLEDGED, "", false, false));
             return;
         }
         MediaCommandResult unavailable = unavailableResult();
         if (unavailable != null) {
-            if ((action == MediaUserAction.PLAY_PAUSE || action == MediaUserAction.PLAY) && startable()) {
+            if (action == MediaUserAction.PLAY && startable()) {
                 if (pendingStart == null && !bindRetryAdmitted(true)) {
                     deliver(callback, MediaCommandResult.sessionUnavailable(MediaCommandResult.Outcome.FAILED,
                             labels.appLabel(packageName)
@@ -344,11 +361,9 @@ public final class DirectSourceEngine {
         DirectOperation operation = action == MediaUserAction.PLAY ? DirectOperation.PLAY
                 : action == MediaUserAction.NEXT ? DirectOperation.NEXT
                 : action == MediaUserAction.PREVIOUS ? DirectOperation.PREVIOUS
-                : pendingToggle != null && pendingToggle.operation == DirectOperation.PLAY
-                        && clock.nowMs() - pendingToggle.createdMs > REPEAT_TAP_MS
-                    // The owed Play has not been observed yet; the driver's intent is now stop.
-                    ? DirectOperation.PAUSE
-                : DirectOperation.resolvePlayPause(current.nativeState);
+                : DirectOperation.PAUSE;
+        if (operation == DirectOperation.PAUSE && pendingStart != null)
+            endStart(MediaCommandResult.Outcome.FAILED, "Cancelled by a new tap");
         if (operation.directional() && pendingToggle != null) {
             // Repeated requests for the same direction join the one dispatch. An opposite
             // direction is a new user intent and must not be swallowed by the old ack window.

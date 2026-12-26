@@ -29,6 +29,9 @@ public interface MediaBackend {
      */
     boolean playing(MediaSourceKey key, String packageName);
 
+    /** Direct resolves a primary tap once. Legacy keeps its original toggle contract. */
+    default MediaUserAction resolvePrimary(MediaSourceKey key) { return MediaUserAction.PLAY_PAUSE; }
+
     /**
      * Perform one driver action. packageName is the package the caller believes it is
      * addressing; a backend that pins a configured package must refuse a mismatch.

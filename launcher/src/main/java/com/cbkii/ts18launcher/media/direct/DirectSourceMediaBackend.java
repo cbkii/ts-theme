@@ -162,6 +162,10 @@ public final class DirectSourceMediaBackend implements MediaBackend {
         return engines.get(key).playing(packageName);
     }
 
+    @Override public MediaUserAction resolvePrimary(MediaSourceKey key) {
+        return engines.get(key).resolvePrimary();
+    }
+
     @Override public void command(MediaSourceKey key, String packageName, MediaUserAction action,
                                   ResultCallback callback) {
         commandUntil(key, packageName, action, Long.MAX_VALUE, callback);

@@ -109,12 +109,14 @@ class ActivityHarness {
     boolean isDestroyed() { return false; }
     boolean isFinishing() { return false; }
     void updateLabels() {}
-    void showMediaCommandMessage(String m) {}
+    int notices;
+    void showMediaCommandMessage(String m) { notices++; }
     int mediaStatusGeneration=1, stages, failures;
     boolean mediaStatusActive;
     Harness.Rig rig = new Harness.Rig("com.tw.media");
     ActivityHarness mediaFacade() { return this; }
     MediaEngine engine(MediaSourceKey k) { return MediaEngine.DIRECT; }
+    MediaUserAction resolvePrimary(MediaSourceKey k) { return rig.e.resolvePrimary(); }
     boolean playing(MediaSourceKey k,String p) { return rig.e.playing(p); }
     void commandUntil(MediaSourceKey k,String p,MediaUserAction a,long d,MediaBackend.ResultCallback cb) {
         rig.e.commandUntil(p,a,d,cb);
@@ -146,6 +148,25 @@ class ActivityHarness {
             check(lost.rig.t.sent.equals(Collections.singletonList(expected)), "unexpected transport");
             check(lost.stages==0 && lost.failures==1, "refused " + expected + " entered Play preparation");
         }
+        for (int state : new int[] {PlaybackState.STATE_BUFFERING, PlaybackState.STATE_CONNECTING,
+                                    PlaybackState.STATE_PAUSED}) {
+            ActivityHarness delayed = new ActivityHarness();
+            delayed.rig.offer(delayed.rig.state(6,true,state,"track"));
+            delayed.tap(false);
+            delayed.rig.c.expire();
+            check(delayed.notices==(state==PlaybackState.STATE_PAUSED ? 1 : 0),
+                    "unconfirmed Pause reported as a failed Play, state=" + state);
+        }
+        ActivityHarness stop = new ActivityHarness();
+        stop.rig.offer(stop.rig.state(6,true,PlaybackState.STATE_PAUSED,"track"));
+        stop.tap(false);
+        stop.rig.c.now += DirectSourceEngine.REPEAT_TAP_MS + 1;
+        stop.mediaStatusGeneration++;
+        stop.dispatchSourceCommand(MediaSourceKey.MUSIC,"Music",stop.rig.pkg,
+                MediaListenerService.Command.PLAY_PAUSE,2,12100,false);
+        stop.rig.c.expire();
+        check(stop.notices==0 && stop.rig.t.sent.equals(Arrays.asList(DirectOperation.PLAY,DirectOperation.PAUSE)),
+                "cancel after unconfirmed Play was reported as Play failure");
         ActivityHarness cold = new ActivityHarness();
         cold.tap(false);
         cold.rig.e.onStartFailed(cold.rig.pkg,"browser refused");

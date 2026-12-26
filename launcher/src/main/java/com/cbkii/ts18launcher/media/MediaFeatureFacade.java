@@ -119,6 +119,10 @@ public final class MediaFeatureFacade {
 
     public MediaSourceState state(MediaSourceKey key) { return backend(key).state(key); }
 
+    public MediaUserAction resolvePrimary(MediaSourceKey key) {
+        return backend(key).resolvePrimary(key);
+    }
+
     public boolean playing(MediaSourceKey key, String packageName) {
         return backend(key).playing(key, packageName);
     }
@@ -186,9 +190,7 @@ public final class MediaFeatureFacade {
      */
     public void commandUntil(MediaSourceKey key, String packageName, MediaUserAction action,
                              long deadlineElapsedMs, MediaBackend.ResultCallback callback) {
-        reconcile();
-        command(key, packageName, action, false,
-                engine(key) == MediaEngine.DIRECT ? deadlineElapsedMs : Long.MAX_VALUE, callback);
+        command(key, packageName, action, false, deadlineElapsedMs, callback);
     }
 
     /** See MediaBackend.prerequisitesChanged; forwarded to the engine serving each source. */
@@ -211,6 +213,14 @@ public final class MediaFeatureFacade {
     private void command(MediaSourceKey key, String packageName, MediaUserAction action,
                          boolean resumeOnly, long deadlineElapsedMs, MediaBackend.ResultCallback callback) {
         reconcile();
+        if (!resumeOnly && engine(key) == MediaEngine.LEGACY) deadlineElapsedMs = Long.MAX_VALUE;
+        if (engine(key) == MediaEngine.DIRECT && (!packages.get(key).equals(packageName)
+                || deadlineElapsedMs != Long.MAX_VALUE && deadlineElapsedMs <= elapsedRealtime.getAsLong())) {
+            if (callback != null) callback.onResult(new MediaCommandResult(MediaCommandResult.Outcome.FAILED,
+                    packages.get(key).equals(packageName) ? "Play window expired" : "Source changed", false, false));
+            return;
+        }
+        if (action == MediaUserAction.PLAY_PAUSE) action = resolvePrimary(key);
         long epoch = ++intentEpoch;
         lastIntent.put(key, epoch);
         MediaBackend requested = backend(key);

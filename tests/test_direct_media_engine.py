@@ -63,7 +63,7 @@ class DirectMediaEngineContractTests(unittest.TestCase):
             self.assertNotIn(marker, starter)
         # A start is requested only for a Play tap; a refused bind needs new evidence before it
         # is repeated (integration review F1), and a deliberate later tap cancels (F3).
-        self.assertIn("if ((action == MediaUserAction.PLAY_PAUSE || action == MediaUserAction.PLAY) && startable()) {", engine)
+        self.assertIn("if (action == MediaUserAction.PLAY && startable()) {", engine)
         self.assertIn("if (pendingStart == null && !bindRetryAdmitted(true)) {", engine)
         self.assertIn("if (!bindRetryAdmitted(false)) return;", engine)
         # Two owners may ask: a Play tap, and passive readiness (only while startable, once per epoch).

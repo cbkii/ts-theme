@@ -22,6 +22,7 @@ import com.cbkii.ts18launcher.media.MediaEngine;
 import com.cbkii.ts18launcher.media.MediaFeatureFacade;
 import com.cbkii.ts18launcher.media.MediaSourceKey;
 import com.cbkii.ts18launcher.media.MediaSourceState;
+import com.cbkii.ts18launcher.media.MediaUserAction;
 import com.cbkii.ts18launcher.platform.TopwayAdapter;
 
 import java.util.ArrayList;
@@ -601,8 +602,11 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
                                        long deadline, boolean staged) {
         // One entry point for every engine. The legacy engine receives exactly the call it always
         // did (same shared owner, label, package and command); only the routing is new.
-        boolean wantedPlay = command == MediaListenerService.Command.PLAY_PAUSE
-                && !mediaFacade().playing(key, packageName);
+        MediaUserAction action = staged ? MediaUserAction.PLAY
+                : command == MediaListenerService.Command.PLAY_PAUSE ? mediaFacade().resolvePrimary(key)
+                : LegacyMediaBackend.userAction(command);
+        boolean wantedPlay = action == MediaUserAction.PLAY
+                || action == MediaUserAction.PLAY_PAUSE && !mediaFacade().playing(key, packageName);
         com.cbkii.ts18launcher.media.MediaBackend.ResultCallback completion = result -> {
             if (isFinishing() || isDestroyed() || generation != mediaStatusGeneration) return;
             ProcessMediaSessionMonitor.refresh(this);
@@ -627,7 +631,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         };
         if (staged) mediaFacade().resumePreparedSource(key, packageName, deadline, completion);
         else if (mediaFacade().engine(key) == MediaEngine.DIRECT)
-            mediaFacade().commandUntil(key, packageName, LegacyMediaBackend.userAction(command), deadline, completion);
+            mediaFacade().commandUntil(key, packageName, action, deadline, completion);
         else mediaFacade().command(key, packageName, LegacyMediaBackend.userAction(command), completion);
     }
 

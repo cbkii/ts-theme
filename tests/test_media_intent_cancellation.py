@@ -39,6 +39,7 @@ HARNESS = r'''static class Backend implements MediaBackend {
  public void detach(MediaSourceKey k){engines.get(k).detach();}
  public boolean attached(MediaSourceKey k){return engines.get(k).attached();}
  public MediaSourceState state(MediaSourceKey k){return engines.get(k).state();}
+ public MediaUserAction resolvePrimary(MediaSourceKey k){return engines.get(k).resolvePrimary();}
  public boolean playing(MediaSourceKey k,String p){return engines.get(k).playing(p);}
  public void command(MediaSourceKey k,String p,MediaUserAction a,ResultCallback c){engines.get(k).command(p,a,c);}
  public void commandUntil(MediaSourceKey k,String p,MediaUserAction a,long until,ResultCallback c){engines.get(k).commandUntil(p,a,until,c);}
@@ -48,8 +49,26 @@ HARNESS = r'''static class Backend implements MediaBackend {
  void offer(MediaSourceKey k,int state,String item){String pkg=k==MediaSourceKey.MUSIC?"com.tw.media":"com.navimods.radio";engines.get(k).onSessions(false,List.of(new SessionObservation(k.toString(),pkg,state,6,item,"track","artist",true,true)));}
 }
 
+static MediaFeatureFacade.Configuration facadeConfig(){return new MediaFeatureFacade.Configuration(){public MediaEngine requestedEngine(MediaSourceKey k){return MediaEngine.DIRECT;}public String configuredPackage(MediaSourceKey k){return k==MediaSourceKey.MUSIC?"com.tw.media":"com.navimods.radio";}};}
 public static void main(String[] args){
- Backend b=new Backend();MediaFeatureFacade facade=new MediaFeatureFacade(new MediaFeatureFacade.Configuration(){public MediaEngine requestedEngine(MediaSourceKey k){return MediaEngine.DIRECT;}public String configuredPackage(MediaSourceKey k){return k==MediaSourceKey.MUSIC?"com.tw.media":"com.navimods.radio";}},new Backend(),b,()->b.clock.now);
+ Backend b=new Backend();MediaFeatureFacade facade=new MediaFeatureFacade(facadeConfig(),new Backend(),b,()->b.clock.now);
+ for(int state:new int[]{PlaybackState.STATE_BUFFERING,PlaybackState.STATE_CONNECTING,PlaybackState.STATE_PLAYING}){
+     Backend pair=new Backend();
+     MediaFeatureFacade f=new MediaFeatureFacade(facadeConfig(),new Backend(),pair,()->pair.clock.now);
+     f.reconcile();
+     pair.offer(MediaSourceKey.MUSIC,state,"saved");
+     List<MediaCommandResult> radio=new ArrayList<>();
+     f.commandUntil(MediaSourceKey.RADIO,"com.navimods.radio",MediaUserAction.PLAY,500,radio::add);
+     check(radio.isEmpty(),"radio must be waiting for its own session");
+     f.commandUntil(MediaSourceKey.MUSIC,"com.tw.media",MediaUserAction.PLAY,100,r->{});
+     f.commandUntil(MediaSourceKey.MUSIC,"foreign",MediaUserAction.PLAY,500,r->{});
+     check(radio.isEmpty(),"invalid request cancelled a pending Play");
+     f.commandUntil(MediaSourceKey.MUSIC,"com.tw.media",MediaUserAction.PLAY_PAUSE,500,r->{});
+     check(pair.transports.get(MediaSourceKey.MUSIC).sent.equals(List.of(DirectOperation.PAUSE)),"expected Pause");
+     check(radio.isEmpty(),"Music Pause cancelled a pending Radio Play, state="+state);
+     pair.offer(MediaSourceKey.RADIO,2,"station");
+     check(pair.transports.get(MediaSourceKey.RADIO).sent.equals(List.of(DirectOperation.PLAY)),"pending Play lost");
+ }
  facade.reconcile();b.offer(MediaSourceKey.RADIO,2,"station");
  List<MediaCommandResult> music=new ArrayList<>();
  facade.commandUntil(MediaSourceKey.MUSIC,"com.tw.media",MediaUserAction.PLAY_PAUSE,500,music::add);
