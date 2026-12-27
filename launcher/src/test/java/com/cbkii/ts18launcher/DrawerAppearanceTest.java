@@ -12,6 +12,7 @@ import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.ImageView;
 
@@ -33,6 +34,25 @@ import org.robolectric.shadows.ShadowActivity;
 @LooperMode(LooperMode.Mode.PAUSED)
 public class DrawerAppearanceTest {
     private static final String TARGET = "com.example.player/.MusicAlias";
+
+    @Test public void repeatedInsetsSettleAndRealResizeStillApplies() {
+        FrameLayout host = new FrameLayout(RuntimeEnvironment.getApplication());
+        View content = new View(host.getContext());
+        host.addView(content);
+        Ts18SafeArea.apply(content, 800, 480);
+        ViewGroup.LayoutParams initial = content.getLayoutParams();
+        assertEquals(800, initial.width);
+        for (int i = 0; i < 100; i++) {
+            Ts18SafeArea.apply(content, 800, 480);
+            assertSame(initial, content.getLayoutParams());
+        }
+        Ts18SafeArea.apply(content, 720, 450);
+        assertEquals(720, content.getLayoutParams().width);
+        assertEquals(450, content.getLayoutParams().height);
+        host.removeView(content);
+        Ts18SafeArea.apply(content, 800, 480);
+        assertEquals(720, content.getLayoutParams().width);
+    }
 
     @Test public void dayDrawerSurvivesAppInfoWithoutReopeningOrLosingItsQuery() {
         Context app = RuntimeEnvironment.getApplication();

@@ -25,9 +25,10 @@ final class Ts18SafeArea {
         host.post(() -> apply(content, host.getWidth(), host.getHeight()));
     }
 
-    private static void apply(View content, int width, int height) {
+    static void apply(View content, int width, int height) {
         if (width <= 0 || height <= 0) return;
-        View host = (View) content.getParent();
+        if (!(content.getParent() instanceof FrameLayout)) return;
+        FrameLayout host = (FrameLayout) content.getParent();
         int[] origin = new int[2]; host.getLocationInWindow(origin);
         android.view.WindowInsets insets = host.getRootWindowInsets();
         View decor = host.getRootView();
@@ -35,8 +36,13 @@ final class Ts18SafeArea {
         int top = insets == null ? 0 : Ts18Geometry.residualStartInset(insets.getSystemWindowInsetTop(), origin[1]);
         int right = insets == null ? 0 : Ts18Geometry.residualEndInset(insets.getSystemWindowInsetRight(), origin[0], width, decor.getWidth());
         int bottom = insets == null ? 0 : Ts18Geometry.residualEndInset(insets.getSystemWindowInsetBottom(), origin[1], height, decor.getHeight());
-        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                Math.max(1, width - left - right), Math.max(1, height - top - bottom));
+        int targetWidth = Math.max(1, width - left - right);
+        int targetHeight = Math.max(1, height - top - bottom);
+        // Both layout and inset dispatch can run again after setLayoutParams.
+        FrameLayout.LayoutParams current = (FrameLayout.LayoutParams) content.getLayoutParams();
+        if (current.width == targetWidth && current.height == targetHeight
+                && current.leftMargin == left && current.topMargin == top) return;
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(targetWidth, targetHeight);
         params.leftMargin = left;
         params.topMargin = top;
         content.setLayoutParams(params);
