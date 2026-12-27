@@ -184,6 +184,16 @@ final class StartupReadinessPolicy {
         if (r.firstFailingBoundary.isEmpty()) r.firstFailingBoundary = boundary;
     }
 
+    /** Replacement is new browser evidence. Retain USB limits and any Activity admission. */
+    boolean rearmBrowser(Source source) {
+        Record r = records.get(source);
+        if (r.method != Method.BROWSER || r.activityLaunchAccepted
+                || r.state != State.FAILED && r.state != State.STARTING) return false;
+        r.state = State.UNAVAILABLE;
+        r.attempts = 0;
+        return true;
+    }
+
     void configurationChanged(Source source) {
         Record replacement = new Record();
         replacement.generation = ++nextGeneration;

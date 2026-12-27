@@ -138,11 +138,14 @@ public final class Ts18LauncherApplication extends Application
         @Override public void onReceive(Context context, Intent intent) {
             String changed = intent == null || intent.getData() == null ? "" : intent.getData().getSchemeSpecificPart();
             if (changed == null || changed.isEmpty()) return;
+            // A replacement emits both ADDED with EXTRA_REPLACING and REPLACED.
+            if (Intent.ACTION_PACKAGE_ADDED.equals(intent.getAction())
+                    && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return;
             for (com.cbkii.ts18launcher.media.MediaSourceKey key : com.cbkii.ts18launcher.media.MediaSourceKey.values()) {
                 if (changed.equals(MediaEngineSelector.configuredPackage(Ts18LauncherApplication.this, key))) {
                     MediaEventTrace.record("media", "source-package-changed", changed);
-                    mediaFacade(Ts18LauncherApplication.this).prerequisitesChanged();
-                    return;
+                    StartupReadinessCoordinator.get(Ts18LauncherApplication.this).onSourcePackageChanged(
+                            key, changed, !Intent.ACTION_PACKAGE_CHANGED.equals(intent.getAction()));
                 }
             }
         }

@@ -521,14 +521,28 @@ public final class DirectSourceEngine {
         if (!attached || packageName.isEmpty()) return;
         prerequisiteEpoch++;
         explicitRetriesSinceRefusal = 0;
+        // Live tokens stay authoritative. Membership loss re-reads browser eligibility.
+        if (live()) return;
         startCapable = canStartSource();
+        // Installing or enabling a browser need not change listener membership. Reconcile
+        // that one boundary without erasing a refusal, an ambiguity or a pinned token.
+        if (startCapable && availability == MediaSourceState.Availability.PERMISSION_NEEDED)
+            availability = liveThisEpoch ? MediaSourceState.Availability.SOURCE_LOST
+                    : MediaSourceState.Availability.NO_SESSION;
+        else if (!access && !startCapable && availability == MediaSourceState.Availability.NO_SESSION)
+            availability = MediaSourceState.Availability.PERMISSION_NEEDED;
         publish();
     }
 
+    /** The readiness scheduler and the bind gate must use the same refusal and clock. */
+    public long passiveRetryDelayMs() {
+        if (!refused || availability != MediaSourceState.Availability.CONNECTION_FAILED
+                || prerequisiteEpoch != refusedPrerequisiteEpoch) return 0L;
+        return Math.max(0L, REFUSED_RETRY_MS - (clock.nowMs() - refusedAtMs));
+    }
+
     private boolean bindRetryAdmitted(boolean explicit) {
-        if (!refused || availability != MediaSourceState.Availability.CONNECTION_FAILED) return true;
-        if (prerequisiteEpoch != refusedPrerequisiteEpoch
-                || clock.nowMs() - refusedAtMs >= REFUSED_RETRY_MS) return true;
+        if (passiveRetryDelayMs() == 0L) return true;
         if (!explicit || explicitRetriesSinceRefusal > 0) return false;
         explicitRetriesSinceRefusal++;
         return true;
@@ -642,18 +656,18 @@ public final class DirectSourceEngine {
                 || availability == MediaSourceState.Availability.SERVICE_UNAVAILABLE && !startCapable) return;
         decidedPrepareEpoch = epoch;
         // A live Radio token does not make PREPARE's tuner/focus side effects safe.
-        if (STOCK_RADIO.equals(packageName) || "com.navimods.radio".equals(packageName)
-                || starter != null && !starter.canPreparePassive(packageName)) return;
+        if (STOCK_RADIO.equals(packageName) || "com.navimods.radio".equals(packageName)) return;
         if (live()) {
             if (loadedInSession || loaded(current) || MediaSourceState.transitioning(current.nativeState)) return;
+            if (starter != null && !starter.canPreparePassive(packageName)) return;
             pendingPrepare = new Pending(++nextOpId, null, generation, DirectOperation.PREPARE, null);
             continuePrepare();
             publish();
             return;
         }
-        if (!startable() || starter == null || !starter.canPreparePassive(packageName)) return;
-        // A refused bind is not repeated passively until something relevant has changed.
+        // Check the local refusal deadline before querying the package and unlock state.
         if (!bindRetryAdmitted(false)) return;
+        if (!startable() || starter == null || !starter.canPreparePassive(packageName)) return;
         beginPrepareBind();
     }
 

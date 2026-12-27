@@ -74,7 +74,6 @@ final class StartupReadinessCoordinator {
         waitingForMap = false;
         tryAutomaticMusicRecovery();
     };
-    private String automaticMusicIdentity = "";
     private String navigationBoundary = "not observed";
 
     private StartupReadinessCoordinator(Context context) { this.context = context; }
@@ -150,7 +149,10 @@ final class StartupReadinessCoordinator {
         if (pkg == null || pkg.isEmpty()) return;
         MediaSourceState state = Ts18LauncherApplication.mediaFacade(context).state(key);
         String identity = pkg + ":" + state.engine;
-        if (!identity.equals(configured.put(key, identity))) policy.configurationChanged(source(key));
+        if (!identity.equals(configured.put(key, identity))) {
+            policy.configurationChanged(source(key));
+            if (key == MediaSourceKey.MUSIC) automaticMusicAttempted = false;
+        }
         if (ready(state)) {
             readySessions.put(key, state);
             cancelRecovery(key);
@@ -177,7 +179,9 @@ final class StartupReadinessCoordinator {
             if (policy.record(source(key)).attempts < StartupReadinessPolicy.MAX_ATTEMPTS_PER_BOOT) {
                 Runnable retry = () -> { recovery.remove(key); reconcileSource(key, Trigger.READINESS_CHANGED, SystemClock.elapsedRealtime()); };
                 recovery.put(key, retry);
-                main.postDelayed(retry, StartupReadinessPolicy.FAILED_RETRY_SPACING_MS);
+                long gate = latest.availability == MediaSourceState.Availability.CONNECTION_FAILED
+                        ? Ts18LauncherApplication.mediaFacade(context).passiveRetryDelayMs(key) : 0L;
+                main.postDelayed(retry, Math.max(StartupReadinessPolicy.FAILED_RETRY_SPACING_MS, gate));
             }
         };
         recovery.put(key, check);
@@ -199,6 +203,22 @@ final class StartupReadinessCoordinator {
                 && (state.ownsPlaybackWork() || state.nativeState == PlaybackState.STATE_PAUSED);
     }
 
+    void onSourcePackageChanged(MediaSourceKey key, String pkg, boolean installed) {
+        if (destroyed || !pkg.equals(MediaEngineSelector.configuredPackage(context, key))) return;
+        MediaSourceState before = Ts18LauncherApplication.mediaFacade(context).state(key);
+        if (before.engine != com.cbkii.ts18launcher.media.MediaEngine.DIRECT) return;
+        Ts18LauncherApplication.mediaFacade(context).sourcePackageChanged(key);
+        if (key != MediaSourceKey.MUSIC || screenOff || initialAdmission != null || staging != null
+                || !UiPersonalizationPrefs.mediaStartupWarmup(context)) return;
+        MediaSourceState state = Ts18LauncherApplication.mediaFacade(context).state(key);
+        // A component change is fresh evidence only if the browser just became eligible.
+        // Do not turn a replacement into Play, an Activity launch or a second in-flight request.
+        if (!pkg.equals(state.packageName) || !state.startable || state.starting || state.preparing
+                || !installed && before.startable || !policy.rearmBrowser(source(key))) return;
+        cancelRecovery(key);
+        reconcileSource(key, Trigger.READINESS_CHANGED, SystemClock.elapsedRealtime());
+    }
+
     void onMediaStateChanged(MediaSourceState state) {
         // Publisher callbacks may be synchronous during facade construction or reconciliation.
         main.post(() -> {
@@ -218,7 +238,8 @@ final class StartupReadinessCoordinator {
                 policy.sessionLost(source(state.key));
                 reconcileSource(state.key, Trigger.SESSION_LOST, SystemClock.elapsedRealtime());
             }
-            tryAutomaticMusicRecovery();
+            if (latest != null && latest.key == MediaSourceKey.MUSIC)
+                tryAutomaticMusicRecovery(latest);
         });
     }
 
@@ -256,23 +277,24 @@ final class StartupReadinessCoordinator {
 
     /** One alternate method after an observed failed browser admission; never a blind boot launch. */
     private void tryAutomaticMusicRecovery() {
-        if (destroyed || screenOff || !homeResumed || yielded || staging != null
-                || loaderUi == null || !loaderUi.canMask()
-                || !UiPersonalizationPrefs.mediaStartupWarmup(context)) return;
+        if (destroyed || screenOff || !homeResumed || yielded || staging != null || loaderUi == null) return;
+        tryAutomaticMusicRecovery(Ts18LauncherApplication.mediaFacade(context).state(MediaSourceKey.MUSIC));
+    }
+
+    private void tryAutomaticMusicRecovery(MediaSourceState state) {
+        // Healthy session updates are frequent. Neither overlay permission nor the prepare-only
+        // Activity contract is relevant until a real browser attempt has finished unsuccessfully.
+        if (destroyed || screenOff || !homeResumed || yielded || staging != null || loaderUi == null
+                || state.availability != MediaSourceState.Availability.CONNECTION_FAILED
+                || state.starting || state.preparing) return;
         Activity home = homeHost.get();
         // On API 29 the freeform map and HOME can BOTH be resumed. Do not spend the
         // alternate attempt or put a mask over a map, permission sheet or other owner.
         // The task broker still verifies exact foreground ownership before dispatch.
         if (home == null || home.isFinishing() || home.isDestroyed() || !home.hasWindowFocus()) return;
-        MediaSourceState state = Ts18LauncherApplication.mediaFacade(context).state(MediaSourceKey.MUSIC);
-        String identity = state.packageName + ":" + state.engine;
-        if (!identity.equals(automaticMusicIdentity)) {
-            automaticMusicIdentity = identity;
-            automaticMusicAttempted = false;
-        }
         if (automaticMusicAttempted || state.engine != com.cbkii.ts18launcher.media.MediaEngine.DIRECT
-                || !"com.tw.media".equals(state.packageName)
-                || state.availability != MediaSourceState.Availability.CONNECTION_FAILED
+                || !"com.tw.media".equals(state.packageName) || waitingForMap
+                || !UiPersonalizationPrefs.mediaStartupWarmup(context) || !loaderUi.canMask()
                 || !AuxioPreparationContract.supported(context)) return;
         // A refused browser can beat the first Maps consent result by milliseconds.
         // Only the automatic Activity fallback competes for the window. Give Maps
@@ -283,9 +305,10 @@ final class StartupReadinessCoordinator {
             main.postDelayed(reconsiderMusic, 750L);
             return;
         }
-        if (waitingForMap || navigation != null && navigation.busy()) return;
+        if (navigation != null && navigation.busy()) return;
         int generation = policy.beginAlternate(Source.MUSIC, SystemClock.elapsedRealtime());
         if (generation < 0) return;
+        String identity = state.packageName + ":" + state.engine;
         automaticMusicAttempted = true;
         cancelRecovery(MediaSourceKey.MUSIC);
         MaskedSourcePreparation transaction = new MaskedSourcePreparation(home, loaderUi, navigation,

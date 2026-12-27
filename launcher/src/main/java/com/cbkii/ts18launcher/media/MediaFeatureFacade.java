@@ -146,6 +146,10 @@ public final class MediaFeatureFacade {
         if (pkg != null && !pkg.isEmpty()) backend(key).preparePassive(key, pkg, epoch);
     }
 
+    public long passiveRetryDelayMs(MediaSourceKey key) {
+        return backend(key).passiveRetryDelayMs(key);
+    }
+
     public void afterActivityPreparation(MediaSourceKey key, String packageName) {
         reconcile();
         if (packageName.equals(packages.get(key))) backend(key).afterActivityPreparation(key, packageName);
@@ -197,6 +201,10 @@ public final class MediaFeatureFacade {
     public void prerequisitesChanged() {
         reconcile();
         if (direct != null) direct.prerequisitesChanged();
+    }
+
+    public void sourcePackageChanged(MediaSourceKey key) {
+        backend(key).sourcePackageChanged(key);
     }
 
     /** Continue the original Play after Activity staging; never toggle an auto-resumed source. */

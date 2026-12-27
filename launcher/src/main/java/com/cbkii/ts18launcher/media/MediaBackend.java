@@ -63,6 +63,9 @@ public interface MediaBackend {
      */
     default void preparePassive(MediaSourceKey key, String packageName, long epoch) { }
 
+    /** Remaining source refusal delay, relative to elapsed realtime. Reading it never admits a command. */
+    default long passiveRetryDelayMs(MediaSourceKey key) { return 0L; }
+
     /** Reconnect the same source after an independently admitted Activity preparation. No Play. */
     default void afterActivityPreparation(MediaSourceKey key, String packageName) { refresh(); }
 
@@ -74,6 +77,9 @@ public interface MediaBackend {
      * a start path ignore it.
      */
     default void prerequisitesChanged() { }
+
+    /** Re-evaluate one configured package without resetting another source's refusal. */
+    default void sourcePackageChanged(MediaSourceKey key) { }
 
     /** Re-read live state now (for example when HOME returns). Engines without a pull path ignore it. */
     default void refresh() { }

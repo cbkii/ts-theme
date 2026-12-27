@@ -26,11 +26,39 @@ import android.media.session.PlaybackState;import com.cbkii.ts18launcher.media.*
 public class Harness {
 static class Clock implements DirectSourceEngine.Clock {long now=100;List<Runnable> timers=new ArrayList<>();public long nowMs(){return now;}public Object schedule(long d,Runnable r){timers.add(r);return r;}public void cancel(Object o){timers.remove(o);}void expire(){now+=20000;for(Runnable r:new ArrayList<>(timers)){timers.remove(r);r.run();}}}
 static class Transport implements DirectSourceEngine.Transport {List<DirectOperation> sent=new ArrayList<>();long deadline;boolean accept=true;public boolean dispatch(Object t,DirectOperation o){sent.add(o);return accept;}public boolean dispatchDeadline(Object t,long d){deadline=d;return dispatch(t,DirectOperation.PLAY);}}
-static class Starter implements DirectSourceEngine.Starter {int starts;boolean passive=true;public boolean canStart(String p){return true;}public boolean canPreparePassive(String p){return passive;}public void start(Object o,String p){starts++;}public void abandon(Object o,String p){}public void release(Object o,String p){}}
+static class Starter implements DirectSourceEngine.Starter {int starts,checks;boolean passive=true,available=true;public boolean canStart(String p){return available;}public boolean canPreparePassive(String p){checks++;return passive;}public void start(Object o,String p){starts++;}public void abandon(Object o,String p){}public void release(Object o,String p){}}
 static class Rig {int labelReads;Clock c=new Clock();Transport t=new Transport();Starter s=new Starter();List<MediaCommandResult> results=new ArrayList<>();String pkg;DirectSourceEngine e;Rig(String p){this(p,true);}Rig(String p,boolean withStarter){this(p,withStarter,MediaSourceKey.MUSIC);}Rig(String p,boolean withStarter,MediaSourceKey key){pkg=p;e=new DirectSourceEngine(key,t,c,new DirectSourceEngine.Labels(){public String sourceLabel(){return "Music";}public String appLabel(String p){labelReads++;return p;}},withStarter?s:null);e.attach(p);e.onSessions(false,Collections.emptyList());}SessionObservation state(long actions,boolean deadline,int nativeState,String item){return new SessionObservation("token",pkg,nativeState,actions,item,"cached title","",deadline,true);}void offer(SessionObservation x){e.onSessions(false,Collections.singletonList(x));}void tap(){e.command(pkg,MediaUserAction.PLAY_PAUSE,results::add);}}
 static void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
 public static void main(String[] args){
 ActivityHarness.checkFallbacks();
+Rig probe=new Rig("com.tw.media");
+probe.e.preparePassive(1);
+check(probe.s.starts==1 && probe.s.checks==1,"duplicate passive capability checks on one cold bind");
+probe.e.onStartFailed(probe.pkg,"connection failed");
+probe.c.now+=29000;
+probe.e.preparePassive(2);
+check(probe.s.starts==1 && probe.s.checks==1,"refusal cooldown did binder work");
+probe.e.onPrerequisitesChanged();
+probe.e.preparePassive(3);
+check(probe.s.starts==2 && probe.s.checks==2,"fresh package did not admit one passive bind");
+probe.offer(probe.state(16388,true,2,"restored"));
+probe.e.preparePassive(4);
+check(probe.s.checks==2 && probe.t.sent.isEmpty(),"restored item was prepared or probed again");
+Rig unavailable=new Rig("com.tw.media");
+unavailable.s.available=false;
+unavailable.e.onSessions(false,Collections.emptyList());
+check(unavailable.e.state().availability==MediaSourceState.Availability.PERMISSION_NEEDED,"no browser before install");
+unavailable.s.available=true;unavailable.e.onPrerequisitesChanged();
+check(unavailable.e.state().startable,"newly installed browser still gated by listener permission");
+unavailable.e.preparePassive(1);
+check(unavailable.s.starts==1 && unavailable.e.preparing(),"new browser was never bound");
+Rig restricted=new Rig("com.tw.media");
+restricted.s.passive=false;
+restricted.e.preparePassive(1);
+check(restricted.s.checks==1 && restricted.s.starts==0,"unsafe cold start");
+restricted.offer(restricted.state(16384,true,0,""));
+restricted.e.preparePassive(2);
+check(restricted.s.checks==2 && restricted.t.sent.isEmpty(),"unsafe live PREPARE");
 // A live session can stay PAUSED between dispatch and the first state change.
 // The second deliberate tap is already Pause during this interval.
 for(MediaSourceKey key: MediaSourceKey.values()){

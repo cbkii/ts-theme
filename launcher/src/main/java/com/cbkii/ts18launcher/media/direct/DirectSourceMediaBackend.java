@@ -192,6 +192,10 @@ public final class DirectSourceMediaBackend implements MediaBackend {
         traceStates();
     }
 
+    @Override public long passiveRetryDelayMs(MediaSourceKey key) {
+        return engines.get(key).passiveRetryDelayMs();
+    }
+
     @Override public void afterActivityPreparation(MediaSourceKey key, String packageName) {
         DirectSourceEngine engine = engines.get(key);
         if (engine.attached() && engine.packageName().equals(packageName)) engine.reconnectPrepared();
@@ -200,6 +204,11 @@ public final class DirectSourceMediaBackend implements MediaBackend {
     @Override public void prerequisitesChanged() {
         host.trace("prerequisites-changed", "");
         for (DirectSourceEngine engine : engines.values()) engine.onPrerequisitesChanged();
+        traceStates();
+    }
+
+    @Override public void sourcePackageChanged(MediaSourceKey key) {
+        engines.get(key).onPrerequisitesChanged();
         traceStates();
     }
 

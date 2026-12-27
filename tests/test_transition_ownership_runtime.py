@@ -25,6 +25,12 @@ class TransitionOwnershipTest(unittest.TestCase):
             'static void prepareDirectSource(android.content.Context c,com.cbkii.ts18launcher.media.MediaSourceKey k,long e){prepares++;calls.add(k);if(k==com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC) Harness.engine.preparePassive(e);}')
         files["com/cbkii/ts18launcher/Doubles.java"] = files["com/cbkii/ts18launcher/Doubles.java"].replace(
             'return live?new com.cbkii', 'if(k==com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC)return Harness.engine.state();return live?new com.cbkii')
+        files["com/cbkii/ts18launcher/Doubles.java"] = files["com/cbkii/ts18launcher/Doubles.java"].replace(
+            'MediaSourceKey key){return 0L;}',
+            'MediaSourceKey key){return key==com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC?Harness.engine.passiveRetryDelayMs():0L;}')
+        files["com/cbkii/ts18launcher/Doubles.java"] = files["com/cbkii/ts18launcher/Doubles.java"].replace(
+            'sourcePackageChanged(com.cbkii.ts18launcher.media.MediaSourceKey key){}',
+            'sourcePackageChanged(com.cbkii.ts18launcher.media.MediaSourceKey key){Harness.engine.onPrerequisitesChanged();}')
         files["com/cbkii/ts18launcher/Harness.java"] = HARNESS
         names = ["StartupReadinessCoordinator.java", "StartupReadinessPolicy.java",
             "media/MediaBackend.java", "media/MediaSourceState.java", "media/MediaEngine.java",
@@ -128,5 +134,48 @@ public static void main(String[] args)throws Exception{
  check(genericResults.isEmpty(),"unqualified playback rate produced a false Previous ACK");
  generic.detach();
  owner.destroy();System.out.println("PASS real coordinator -> engine metadata-gap boundary");
+
+ // The first HOME attempt failed 419 ms after request on the recorded boot.
+ // A 14 s observation followed by a 15 s wait used an attempt before the 30 s refusal expired.
+ var starts=new ArrayList<Long>();sent.clear();
+ engine=new DirectSourceEngine(MediaSourceKey.MUSIC,(t,o)->{sent.add(o);return true;},
+ new DirectSourceEngine.Clock(){public Object schedule(long d,Runnable r){return r;} public void cancel(Object t){}},
+ new DirectSourceEngine.Labels(){public String sourceLabel(){return "Music";}public String appLabel(String p){return p;}},
+ new DirectSourceEngine.Starter(){
+  public boolean canStart(String p){return true;}
+  public void start(Object key,String p){starts.add(android.os.SystemClock.now);}
+  public void abandon(Object key,String p){} public void release(Object key,String p){}
+ });
+ engine.attach(Facade.pkg);engine.onSessions(false,List.of());
+ var recovery=constructor.newInstance(new android.content.Context());engine.setListener(recovery::onMediaStateChanged);
+ var home=new android.app.Activity();home.focused=false;
+ Ts18LauncherApplication.calls.clear();recovery.onHomeResumed(home);
+ check(starts.size()==1,"missing original service request");
+ android.os.Handler.advance(419);engine.onStartFailed(Facade.pkg,"browser failed");
+ android.os.Handler.advance(29999);
+ check(Collections.frequency(Ts18LauncherApplication.calls,MediaSourceKey.MUSIC)==1,
+       "wasted a bounded readiness attempt before the refusal expired");
+ android.os.Handler.advance(1);
+ check(starts.size()==2 && starts.get(1)-starts.get(0)==30419,"no fresh bind when the refusal expired");
+ check(sent.isEmpty(),"passive retry dispatched transport");
+ engine.onStartFailed(Facade.pkg,"browser failed");
+ int radio=Collections.frequency(Ts18LauncherApplication.calls,MediaSourceKey.RADIO);
+ // Package replacement has independent evidence. Reconcile only this source, with no new HOME focus.
+ recovery.onSourcePackageChanged(MediaSourceKey.MUSIC,"other.player",true);
+ check(starts.size()==2,"unrelated change rebound Auxio");
+ recovery.onSourcePackageChanged(MediaSourceKey.MUSIC,Facade.pkg,true);
+ check(starts.size()==3 && engine.preparing(),"failed browser stayed idle after replacement");
+ recovery.onSourcePackageChanged(MediaSourceKey.MUSIC,Facade.pkg,true);
+ check(starts.size()==3 && sent.isEmpty(),"repeated event duplicated a pending bind");
+ check(Collections.frequency(Ts18LauncherApplication.calls,MediaSourceKey.RADIO)==radio,"restarted Radio");
+ engine.onSessions(false,List.of(state(2,"restored")));
+ recovery.onSourcePackageChanged(MediaSourceKey.MUSIC,Facade.pkg,true);
+ check(starts.size()==3 && sent.isEmpty() && engine.state().live(),"replacement disturbed the live token");
+ recovery.onScreenOff();
+ engine.onSessions(false,List.of());engine.onStartFailed(Facade.pkg,"browser failed");
+ recovery.onSourcePackageChanged(MediaSourceKey.MUSIC,Facade.pkg,true);
+ android.os.Handler.advance(120000);
+ check(starts.size()==3 && sent.isEmpty(),"asleep or superseded recovery dispatched");
+ recovery.destroy();
 }}
 '''

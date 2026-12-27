@@ -24,7 +24,10 @@ class StartupRuntimeTests(unittest.TestCase):
           'com/cbkii/ts18launcher/media/MediaSourceKey.java': 'package com.cbkii.ts18launcher.media;public enum MediaSourceKey {MUSIC,RADIO}',
           'com/cbkii/ts18launcher/Doubles.java': '''package com.cbkii.ts18launcher;
 class Ts18LauncherApplication {static int prepares;static java.util.List<com.cbkii.ts18launcher.media.MediaSourceKey> calls=new java.util.ArrayList<>();static void prepareDirectSource(android.content.Context c,com.cbkii.ts18launcher.media.MediaSourceKey k,long e){prepares++;calls.add(k);}static boolean legacyMediaEngineOwns(android.content.Context c,boolean radio){return Facade.engine==com.cbkii.ts18launcher.media.MediaEngine.LEGACY;}static MediaSourceBootstrapper mediaSources(android.content.Context c){if(Facade.engine!=com.cbkii.ts18launcher.media.MediaEngine.LEGACY)throw new AssertionError("unused legacy owner created");return new MediaSourceBootstrapper();}static Facade mediaFacade(android.content.Context c){return new Facade();}}
-class Facade {static String pkg="source";static com.cbkii.ts18launcher.media.MediaSourceState.Availability unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.NO_SESSION;static boolean live=false;static int nativeState=2;static long actions=4;static com.cbkii.ts18launcher.media.MediaEngine engine=com.cbkii.ts18launcher.media.MediaEngine.DIRECT;static int prerequisiteChanges;void prerequisitesChanged(){prerequisiteChanges++;}com.cbkii.ts18launcher.media.MediaSourceState state(com.cbkii.ts18launcher.media.MediaSourceKey k){return live?new com.cbkii.ts18launcher.media.MediaSourceState(k,engine,pkg,com.cbkii.ts18launcher.media.MediaSourceState.Availability.LIVE,nativeState,actions,"token","saved","title","",1):com.cbkii.ts18launcher.media.MediaSourceState.unavailable(k,engine,pkg,unavailable,0);}}
+class Facade {
+ void sourcePackageChanged(com.cbkii.ts18launcher.media.MediaSourceKey key){}
+ long passiveRetryDelayMs(com.cbkii.ts18launcher.media.MediaSourceKey key){return 0L;}
+ static String pkg="source";static com.cbkii.ts18launcher.media.MediaSourceState.Availability unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.NO_SESSION;static boolean live=false;static int nativeState=2;static long actions=4;static com.cbkii.ts18launcher.media.MediaEngine engine=com.cbkii.ts18launcher.media.MediaEngine.DIRECT;static int prerequisiteChanges;void prerequisitesChanged(){prerequisiteChanges++;}com.cbkii.ts18launcher.media.MediaSourceState state(com.cbkii.ts18launcher.media.MediaSourceKey k){return live?new com.cbkii.ts18launcher.media.MediaSourceState(k,engine,pkg,com.cbkii.ts18launcher.media.MediaSourceState.Availability.LIVE,nativeState,actions,"token","saved","title","",1):com.cbkii.ts18launcher.media.MediaSourceState.unavailable(k,engine,pkg,unavailable,0);}}
 class AuxioPreparationContract {static boolean capability=false;static boolean supported(android.content.Context c){return capability;}}
 class MaskedSourcePreparation {static int begins,joins,automatics;void automatic(){automatics++;}static MaskedSourcePreparation last;Runnable release;String pkg;java.util.List<java.util.function.Consumer<Boolean>> done=new java.util.ArrayList<>();boolean launchAdmittedOrUncertain(){return true;}MaskedSourcePreparation(android.app.Activity a,StartupReadinessCoordinator.LoaderUi u,StartupReadinessCoordinator.NavigationHook n,Runnable r){release=r;}boolean serves(String p){return p.equals(pkg);}void join(java.util.function.Consumer<Boolean> c){joins++;done.add(c);}void begin(String p,long d,java.util.function.Consumer<Boolean> c){begins++;pkg=p;done.add(c);last=this;}void complete(boolean ready){release.run();for(var c:done)c.accept(ready);}void cancel(){complete(false);}void noteOperatorInput(){}}
 class MediaEngineSelector {static String configuredPackage(android.content.Context c,com.cbkii.ts18launcher.media.MediaSourceKey k){return Facade.pkg;}}
@@ -117,6 +120,21 @@ for(int scenario=0;scenario<5;scenario++){
  }
  priority.destroy();
 }
+// Ready metadata must never reach WindowManager's overlay permission check.
+Facade.live=true;Facade.nativeState=2;
+var quiet=constructor.newInstance(new android.content.Context());
+var probe=new StartupReadinessCoordinator.LoaderUi(){
+ int probes;
+ public void render(String s,boolean b){}public void mask(boolean b){}public void hide(){}
+ public boolean canMask(){probes++;return true;}
+};
+quiet.attachLoader(probe);quiet.onHomeResumed(new android.app.Activity());
+for(int i=0;i<50;i++){
+ quiet.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));
+ quiet.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.RADIO));
+}
+if(probe.probes!=0)throw new AssertionError("queried overlay permission for healthy media "+probe.probes+" times");
+quiet.destroy();Facade.live=false;
 int beforeYield=MaskedSourcePreparation.begins;
 var yield=constructor.newInstance(new android.content.Context());Facade.unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.NO_SESSION;yield.attachLoader(new StartupReadinessCoordinator.LoaderUi(){public void render(String s,boolean b){}public void mask(boolean b){}public void hide(){}public boolean canMask(){return true;}});var yieldedHost=new android.app.Activity();yield.onHomeResumed(yieldedHost);yield.noteUserInteraction();yield.onTrigger(Trigger.HOME_RESUME);yield.onTrigger(Trigger.READINESS_CHANGED);Facade.unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.CONNECTION_FAILED;yield.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));yield.onHomePresentationAvailable(yieldedHost);check(MaskedSourcePreparation.begins==beforeYield);yield.destroy();
 System.out.println("PASS observed failure -> one Auxio alternate method / joins explicit Play / user yield / late actions / live readiness loss / Maps first at process creation / bounded missing-host grace / bounded retries / wake rearm / independent background sources / no legacy construction / late boot / task yield / wake / destruction");}}
