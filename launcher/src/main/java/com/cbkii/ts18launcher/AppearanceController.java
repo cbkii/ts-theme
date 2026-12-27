@@ -8,8 +8,8 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.List;
 
 /** Foreground subscriptions to one process-owned, cached appearance snapshot. No sensor on TS18. */
@@ -39,15 +39,18 @@ final class AppearanceController {
 
     static String resolvedMode(Context context) {
         Engine owner = engine(context);
-        return owner.observers.isEmpty() ? resolve(context) : owner.mode;
+        return owner.observers.isEmpty() ? resolve(context, null) : owner.mode;
     }
 
-    private static String resolve(Context context) {
+    private static String resolve(Context context, Engine active) {
         String configured = LauncherPrefs.appearanceMode(context);
         if (!LauncherPrefs.APPEARANCE_AUTO.equals(configured)) return configured;
-        Calendar calendar = Calendar.getInstance();
-        return AppearanceSchedule.resolve(calendar.get(Calendar.HOUR_OF_DAY) * 60 + calendar.get(Calendar.MINUTE),
-                LauncherPrefs.appearanceDayStartMinutes(context), LauncherPrefs.appearanceNightStartMinutes(context));
+        int day = LauncherPrefs.appearanceDayStartMinutes(context);
+        int night = LauncherPrefs.appearanceNightStartMinutes(context);
+        ZonedDateTime now = ZonedDateTime.now();
+        if (active != null)
+            active.handler.postDelayed(active.tick, AppearanceSchedule.nextChangeMillis(now, day, night));
+        return AppearanceSchedule.resolve(now.getHour() * 60 + now.getMinute(), day, night);
     }
 
     private void deliver(String mode, String hue) {
@@ -74,7 +77,7 @@ final class AppearanceController {
             @Override public void onReceive(Context context, Intent intent) { refresh(); }
         };
 
-        Engine(Context context) { this.context = context; mode = resolve(context); }
+        Engine(Context context) { this.context = context; mode = resolve(context, null); }
 
         void add(AppearanceController observer) {
             if (observers.contains(observer)) return;
@@ -100,11 +103,9 @@ final class AppearanceController {
         void refresh() {
             handler.removeCallbacks(tick);
             if (observers.isEmpty()) return;
-            mode = resolve(context);
+            mode = resolve(context, this);
             String hue = UiPersonalizationPrefs.accentHue(context);
             for (AppearanceController observer : new ArrayList<>(observers)) observer.deliver(mode, hue);
-            if (LauncherPrefs.APPEARANCE_AUTO.equals(LauncherPrefs.appearanceMode(context)))
-                handler.postDelayed(tick, 60_000L - System.currentTimeMillis() % 60_000L);
         }
     }
 }

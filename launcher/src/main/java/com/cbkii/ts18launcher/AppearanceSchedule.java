@@ -1,5 +1,8 @@
 package com.cbkii.ts18launcher;
 
+import java.time.ZonedDateTime;
+import java.time.zone.ZoneOffsetTransition;
+
 /** Binary wall-clock schedule: inclusive dawn, exclusive dusk, including overnight windows. */
 final class AppearanceSchedule {
     private AppearanceSchedule() {}
@@ -24,6 +27,21 @@ final class AppearanceSchedule {
         int night = effectiveNightStart(dayStart, nightStart);
         return normalize(minuteOfDay - day) < normalize(night - day)
                 ? LauncherPrefs.APPEARANCE_DAY : LauncherPrefs.APPEARANCE_NIGHT;
+    }
+
+    static long nextChangeMillis(ZonedDateTime now, int dayStart, int nightStart) {
+        int minute = now.getHour() * 60 + now.getMinute();
+        int day = effectiveDayStart(dayStart, nightStart);
+        int night = effectiveNightStart(dayStart, nightStart);
+        int untilDay = normalize(day - minute);
+        int untilNight = normalize(night - minute);
+        int minutes = Math.min(untilDay == 0 ? 1440 : untilDay, untilNight == 0 ? 1440 : untilNight);
+        long delay = minutes * 60_000L - now.getSecond() * 1000L - now.getNano() / 1_000_000;
+        // Re-evaluate at a skipped or repeated hour before using the new local clock.
+        ZoneOffsetTransition change = now.getZone().getRules().nextTransition(now.toInstant());
+        if (change != null)
+            delay = Math.min(delay, change.getInstant().toEpochMilli() - now.toInstant().toEpochMilli());
+        return Math.max(1L, delay);
     }
 
     private static int anchor(int value, int fallback) { return value < 0 ? fallback : normalize(value); }

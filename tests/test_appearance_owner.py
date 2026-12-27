@@ -146,7 +146,7 @@ class AppearanceOwnerTest(unittest.TestCase):
                 public static final List<Runnable> tasks=new ArrayList<>(); public Handler(Looper l){}
                 public void removeCallbacks(Runnable r){tasks.removeIf(t->t==r);}
                 public boolean post(Runnable r){tasks.add(r);return true;}
-                public boolean postDelayed(Runnable r,long d){tasks.add(r);return true;}
+                public static long delay; public boolean postDelayed(Runnable r,long d){delay=d;tasks.add(r);return true;}
                 public static void runNext(){tasks.remove(0).run();} }''',
             'com/cbkii/ts18launcher/LauncherPrefs.java': '''package com.cbkii.ts18launcher;
                 import android.content.*; public class LauncherPrefs {
@@ -158,8 +158,8 @@ class AppearanceOwnerTest(unittest.TestCase):
                 public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){listener=null;} }
                 static Prefs prefs(Context c){return prefs;}
                 static String appearanceMode(Context c){reads++;return mode;}
-                static int appearanceDayStartMinutes(Context c){return -1;}
-                static int appearanceNightStartMinutes(Context c){return -1;} }''',
+                static int day=-1,night=-1; static int appearanceDayStartMinutes(Context c){return day;}
+                static int appearanceNightStartMinutes(Context c){return night;} }''',
             'com/cbkii/ts18launcher/UiPersonalizationPrefs.java': '''package com.cbkii.ts18launcher;
                 class UiPersonalizationPrefs {
                 static final String KEY_ACCENT_HUE="ui.accent.hue";
@@ -205,7 +205,22 @@ class AppearanceOwnerTest(unittest.TestCase):
                 Handler.runNext();check(a.size()==ac);check(b.get(b.size()-1).equals("day"));
                 second.stop();second.stop();check(c.removals==1);check(Handler.tasks.isEmpty());check(LauncherPrefs.prefs.listener==null);
                 LauncherPrefs.mode="night";first.start();check(a.get(a.size()-1).equals("night"));first.stop();
-                LauncherPrefs.mode="auto";first.start();check(Handler.tasks.size()==1);first.stop();check(Handler.tasks.isEmpty());
+                var dawn=java.time.ZonedDateTime.parse("2026-06-10T07:00:00Z");
+                check(AppearanceSchedule.nextChangeMillis(dawn,-1,-1)==12*3600000L);
+                check(AppearanceSchedule.nextChangeMillis(dawn.minusNanos(1000000),420,1140)==1);
+                check(AppearanceSchedule.nextChangeMillis(dawn,1200,360)==13*3600000L);
+                var spring=java.time.ZonedDateTime.parse("2026-10-04T01:59:00+10:00[Australia/Sydney]");
+                var autumn=java.time.ZonedDateTime.parse("2026-04-05T02:59:00+11:00[Australia/Sydney]");
+                check(AppearanceSchedule.nextChangeMillis(spring,150,1140)==60000L);
+                check(AppearanceSchedule.nextChangeMillis(autumn,150,1140)==60000L);
+                check(AppearanceSchedule.nextChangeMillis(autumn.plusMinutes(1),150,1140)==30*60000L);
+                TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+                int now=java.time.LocalTime.now().toSecondOfDay()/60;
+                LauncherPrefs.day=(now+120)%1440; LauncherPrefs.night=(now+240)%1440;
+                LauncherPrefs.mode="auto";first.start();check(Handler.tasks.size()==1);
+                if(Handler.delay<118*60000L || Handler.delay>120*60000L)
+                    throw new AssertionError("next transition in two hours, scheduled "+Handler.delay+" ms");
+                first.stop();check(Handler.tasks.isEmpty());
                 System.out.println("PASS binary boundaries/shared-owner/cached-snapshot/stopped-observer/restart");
                 } }''',
         }
