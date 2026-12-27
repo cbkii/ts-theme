@@ -47,7 +47,15 @@ class NotificationAccessBootstrapTest(unittest.TestCase):
         self.assertIn("mediaFacade(this);", APP)
         self.assertIn("ProcessMediaSessionMonitor.setDemand(app, legacy)", APP)
         self.assertIn("MediaListenerService.setDemand(legacy)", APP)
-        self.assertIn("ProcessMediaSessionMonitor.refresh(this);", APP)
+        # The resumed HOME owns freshness. A second Application refresh races
+        # this handoff when the previous Activity receives a late pause.
+        home = (ROOT / "launcher/src/main/java/com/cbkii/ts18launcher/LauncherActivity.java").read_text()
+        resume = home.split("protected void onResume()", 1)[1].split("@Override", 1)[0]
+        self.assertIn("ProcessMediaSessionMonitor.setVisible(this, true);", resume)
+        visible = MONITOR.split("static void setVisible(", 1)[1].split("static void observeExternal(", 1)[0]
+        self.assertIn("if (!demand) return;", visible)
+        self.assertIn("owner.invalidate(); owner.requestRefresh();", visible)
+        self.assertNotIn("ProcessMediaSessionMonitor.refresh(this);", APP)
 
     def test_grant_refreshes_sessions_without_waiting_for_listener_connection(self):
         self.assertGreaterEqual(BOOT.count("ProcessMediaSessionMonitor.refresh(app);"), 2)

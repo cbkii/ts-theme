@@ -80,7 +80,7 @@ class NativeNavigationWindowContractTest(unittest.TestCase):
         )
         return completed.stdout.strip()
 
-    def run_helper(self, args, *, help_text, help_exit, start_output="", start_exit=0,
+    def run_helper(self, args, *, help_text, help_exit, start_output="", start_exit=0, recent_absent=False,
                    activity_text="Display #0\n  Stack #0: type=home mode=fullscreen\n    Task id #7\n    * TaskRecord{home #7 A=com.cbkii.ts18launcher U=0 StackId=0 sz=1}\n    Hist #0: ActivityRecord{home u0 com.cbkii.ts18launcher/.HomeAlias t7}\n  mResumedActivity: ActivityRecord{home u0 com.cbkii.ts18launcher/.HomeAlias t7}\n"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -114,6 +114,17 @@ class NativeNavigationWindowContractTest(unittest.TestCase):
                 encoding="utf-8",
             )
             (bin_dir / "pidof").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            if recent_absent:
+                # Manual cold launch requires an independent, definite Recents miss.
+                (bin_dir / "pm").write_text(
+                    '#!/bin/sh\n[ "$*" = "path --user 0 com.cbkii.ts18launcher" ] || exit 3\n'
+                    'echo "package:$FAKE_ACTIVITY_FILE"\n', encoding="utf-8")
+                (bin_dir / "app_process").write_text(
+                    '#!/bin/sh\ncase "$3:$4:$5:$6" in\n'
+                    '  recent-task:0:app.organicmaps.incar:0) echo NONE ;;\n'
+                    '  *) exit 3 ;;\nesac\n', encoding="utf-8")
+                for fake in ("pm", "app_process"):
+                    (bin_dir / fake).chmod(0o700)
             for fake in ("id", "getprop", "dumpsys", "am", "pidof"):
                 (bin_dir / fake).chmod(0o700)
 
@@ -267,6 +278,18 @@ class NativeNavigationWindowContractTest(unittest.TestCase):
                 self.assertEqual(0, completed.returncode, completed.stderr)
                 self.assertIn("nativeLaunch=0", completed.stdout)
 
+    def test_unavailable_recents_cannot_be_reported_as_launch_failure(self):
+        completed = self.run_helper(
+            ["present-native", "0", "app.organicmaps.incar",
+             "app.organicmaps.incar/app.organicmaps.MwmActivity",
+             "524", "77", "1174", "453", "0", "1"],
+            help_text="usage: am start [--display DISPLAY_ID] [--windowingMode WINDOWING_MODE]",
+            help_exit=255, start_output="Error: Unknown option: --windowingMode", start_exit=64)
+        self.assertEqual(1, completed.returncode)
+        self.assertIn("code=TASK_OBSERVATION_UNCERTAIN", completed.stdout)
+        self.assertIn("launchExit=not-run", completed.stdout)
+        self.assertIn("launched=0", completed.stdout)
+
     def test_actual_unknown_option_launch_is_classified_unsupported(self):
         completed = self.run_helper(
             ["present-native", "0", "app.organicmaps.incar",
@@ -274,6 +297,7 @@ class NativeNavigationWindowContractTest(unittest.TestCase):
              "524", "77", "1174", "453", "0", "1"],
             help_text="usage: am start [--display DISPLAY_ID] [--windowingMode WINDOWING_MODE]",
             help_exit=255,
+            recent_absent=True,
             start_output="Error: Unknown option: --windowingMode",
             start_exit=64,
         )
@@ -289,6 +313,7 @@ class NativeNavigationWindowContractTest(unittest.TestCase):
              "524", "77", "1174", "453", "0", "1"],
             help_text="usage: am start [--display DISPLAY_ID] [--windowingMode WINDOWING_MODE]",
             help_exit=255,
+            recent_absent=True,
             start_output="Error: Activity not started, unable to resolve Intent",
             start_exit=1,
         )
