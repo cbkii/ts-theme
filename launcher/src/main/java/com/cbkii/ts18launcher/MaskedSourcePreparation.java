@@ -89,6 +89,15 @@ final class MaskedSourcePreparation {
         loader.whenMaskDrawn(() -> {
             if (ended || !loader.ownsMask() || !loader.canMask()) { finish(false); return; }
             if (passiveYielded()) { deferPassiveAdmission(); return; }
+            // Browser recovery may finish while the mask is drawing. Do not move a
+            // task just to prepare a session that can already serve the dashboard.
+            if (authority == Authority.AUTOMATIC && key == MediaSourceKey.MUSIC) {
+                MediaSourceState latest = Ts18LauncherApplication.mediaFacade(home).state(key);
+                if (latest.live() && pkg.equals(latest.packageName) && StartupReadinessCoordinator.ready(latest)) {
+                    finish(true);
+                    return;
+                }
+            }
             launchInFlight = true;
             io.execute(() -> {
                 if (ended || cancelRequested) { postLaunchFailed(); return; }
@@ -114,8 +123,14 @@ final class MaskedSourcePreparation {
                 if (passiveYielded()) { main.post(this::deferPassiveAdmission); return; }
                 NavigationRootHelper helper = new NavigationRootHelper(home);
                 helper.setDeadline(deadline);
+                helper.setSourceAdmission(() -> !ended && !cancelRequested && !passiveYielded()
+                        && SystemClock.elapsedRealtime() < deadline);
                 NavigationHelperResult launch = helper.run("startup-source", pkg, launchEntry,
                         home.getPackageName(), Integer.toString(home.getTaskId()));
+                if ("STALE_PRESENTATION".equals(launch.code) && passiveYielded()) {
+                    main.post(this::deferPassiveAdmission);
+                    return;
+                }
                 main.post(() -> {
                     launchInFlight = false;
                     if (ended) return;

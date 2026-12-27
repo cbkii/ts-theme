@@ -53,7 +53,7 @@ FIRST = '\n'.join([
     line(9600, 'TS18Media', media(9600, 'compact-startup', 'accepted-evidence',
                                   'request=1 consent=ON lastAuthenticated=true provider=true task=-1 renderer=false '
                                   'pid=-1 activity=-1 generation=-1 sampledAt=9500')),
-    line(9700, 'OrganicMaps', 'PRIVATE lat=51.5 lon=-0.1 should never be reported'),
+    line(9700, 'TS18Startup', 'phase=home.content elapsed=9700 process=2100 PRIVATE 51.5'),
 ])
 SECOND = '\n'.join([
     # Logcat restart re-reads part of the buffer: this duplicate must be counted once.
@@ -103,6 +103,16 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual(first['first_dispatch_minus_first_input_ms'], -5100)
         self.assertFalse(any('diverged' in note for note in first['inference']))
         self.assertTrue(any('fullscreen-first' in note for note in first['inference']))
+
+    def test_later_off_and_other_process_cannot_supply_readiness(self):
+        run = run_of(
+            line(100, 'TS18Startup', 'phase=process.start elapsed=100 process=0'),
+            line(200, 'TS18Media', media(200, 'compact-startup', 'accepted-evidence', 'consent=ON sampledAt=100')),
+            line(300, 'TS18Media', media(300, 'compact-startup', 'accepted-evidence', 'consent=OFF sampledAt=290')),
+            line(400, 'TS18Nav', 'cold launch transaction=2 package=p component=c display=0 mode=5'),
+            line(500, 'TS18Startup', 'phase=home.first_draw elapsed=500 process=20', pid=9999))
+        self.assertNotIn('home.first_draw', run['phases'])
+        self.assertIsNone(run['consent_at_launch'][0]['consent_age_ms'])
 
     def test_option_fallback_is_reported_as_n2_fullscreen_first_despite_logged_mode(self):
         run = run_of(
@@ -413,6 +423,17 @@ class MaskIncidentTest(unittest.TestCase):
         self.assertEqual((first['hold_ms'], first['removal'], first['bounds']), (1500, 'removed', 'Rect(96, 0 - 1024, 512)'))
         self.assertEqual(second['removal'], 'unconfirmed attached=true type=IllegalArgumentException')
         self.assertTrue(any('removal unconfirmed' in n for n in run['inference']))
+
+    def test_nonzero_or_missing_dump_result_is_incomplete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            name = self.incident(Path(tmp))
+            table = Path(tmp) / name / 'input-incident' / 'SAMPLES.tsv'
+            table.write_text(table.read_text().replace('6.400\t0\t0', '6.400\t1'))
+            report = timeline.analyse([Path(tmp)])
+            one = report['runs'][name]['input_incident_samples'][0]
+            self.assertFalse(one['mask_windows'])
+            self.assertEqual(len(one['incomplete']), 2)
+            self.assertIn('incomplete', timeline.markdown(report))
 
     def test_incident_dumps_are_compared_with_the_launcher_trace(self):
         with tempfile.TemporaryDirectory() as tmp:

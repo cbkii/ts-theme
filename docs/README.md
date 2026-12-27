@@ -8,6 +8,8 @@ Consolidated on 18 November 2026: [PR #44](https://github.com/cbkii/ts-theme/pul
 2. For release review use [priorities](ROADMAP.md), [the implementation/qualification ledger](WP_LEDGER.md), then relevant source, review feedback and final-head CI. Docs describe contracts; they do not prove those contracts work.
 3. For device acceptance use [one consolidated campaign](CONSOLIDATED_TESTING_PLAYBOOK.md). Existing setup, physical reports and preserved signed rollback artefacts are inputs; do not restart obsolete PR-specific campaigns or require intermediate installs before independent engineering is finished.
 
+[December startup stabilisation](TS18_STABILISATION_2026-12-04.md) and [findings disposition](TS18_FINDINGS_DISPOSITION_2026-12-06.md) document the evolution of startup, source and map ownership. Use the [current paired revision](../scripts/ci/paired-auxio-source.txt) when testing.
+
 ## Current product facts
 
 - `launcher/` is the only product: `com.cbkii.ts18launcher`, Android10/API29, Java/Views, one-DEX/no-native/no launcher runtime dependencies. `media-fixture/` is CI-only. Theme/RePlugin, Leaflet/WebView and privileged n3host product paths are retired; installed DoFun remains protected recovery HOME.

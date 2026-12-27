@@ -128,6 +128,22 @@ public class StartupReadinessPolicyTest {
         assertTrue(third > second);
         assertFalse(p.ready(Source.MUSIC, second, 400));
     }
+    @Test public void alternateNeedsBrowserEvidenceAndReleasesOnlyUnadmittedWork() {
+        StartupReadinessPolicy p = new StartupReadinessPolicy();
+        assertEquals(-1, p.beginAlternate(Source.MUSIC, 1));
+        int browser = p.begin(Source.MUSIC, Trigger.BOOT, Method.BROWSER, 10);
+        int first = p.beginAlternate(Source.MUSIC, 20);
+        assertTrue(first > browser);
+        assertFalse(p.rejectAlternate(Source.MUSIC, browser, 30));
+        assertTrue(p.rejectAlternate(Source.MUSIC, first, 40));
+        assertEquals(1, p.record(Source.MUSIC).attempts);
+        int next = p.beginAlternate(Source.MUSIC, 60);
+        assertTrue(next > first);
+        assertTrue(p.uncertain(Source.MUSIC, next, "unknown", 70));
+        assertFalse(p.rejectAlternate(Source.MUSIC, next, 80));
+        assertEquals(-1, p.beginAlternate(Source.MUSIC, 90));
+    }
+
     @Test public void alternateAdmissionHasItsOwnGenerationAndLateReadinessCannotReplay() {
         StartupReadinessPolicy p = new StartupReadinessPolicy();
         int browser = p.begin(Source.MUSIC, Trigger.BOOT, Method.BROWSER, 1);

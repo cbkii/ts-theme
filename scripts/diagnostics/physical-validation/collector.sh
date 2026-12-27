@@ -75,7 +75,7 @@ b cp "$MODDIR/targets.tsv" "$OUT/expected-targets.tsv"
 b cp "$MODDIR/expected-apks.tsv" "$OUT/expected-apks.tsv"
 b cp "$MODDIR/module.prop" "$OUT/collector-module.prop"
 if [ -f "$MODDIR/SOURCE-PROVENANCE.json" ]; then
-  b cp "$MODDIR/SOURCE-PROVENANCE.json" "$OUT/SOURCE-PROVENANCE.json"
+  b cp "$MODDIR/SOURCE-PROVENANCE.json" "$OUT/SOURCE-PROVENANCE.json" || exit 1
 else
   printf 'status=BLOCKED reason=collector_source_provenance_missing\n' > "$OUT/SOURCE-PROVENANCE-STATUS.txt"
 fi

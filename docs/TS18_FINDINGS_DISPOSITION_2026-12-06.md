@@ -40,7 +40,7 @@ All four items can be extracted offline with the read-only analyser:
 python3 -I scripts/diagnostics/startup_authority_timeline.py TS18-Validation-v3.7.0-<run>.tar.gz --output timeline.md
 ```
 
-It reads only `target-logcat-*.txt` and `framework-admission-*.txt` from `boot-<n>-<id>/` and `boot-followup-<uptime>-<id>/` folders (a reassembled archive, an evidence directory, one boot folder or individual files). Unreadable or truncated archives are reported as input problems, and any partial results are kept. Loose files from different boots are refused. It parses:
+It reads only `target-logcat-*.txt` and `framework-admission-*.txt` from `boot-<n>-<id>/` and `boot-followup-<uptime>-<id>/` folders (a reassembled archive, an evidence directory, one boot folder or individual files). Unreadable or truncated archives are reported as input problems, and any partial results are kept. The analyser detects mixed loose files only when startup markers identify more than one boot. Keep each capture in its own boot folder. It parses:
 
 - the launcher's `TS18Startup`, `TS18Media` and `TS18Nav` lines;
 - the source app's `TS18Browser` service phases;
@@ -48,7 +48,7 @@ It reads only `target-logcat-*.txt` and `framework-admission-*.txt` from `boot-<
 - only those `MediaBrowser` lines that come from the launcher's own pid;
 - server-side lines (`TS18Browser`, `MediaBrowserService`, `MBServiceCompat`) concerning the launcher as client, attributed to the server package by pid. If that process start was not captured, they are reported as unattributed and are not used for inference.
 
-It writes Markdown plus JSON for each boot:
+It writes one Markdown report and one JSON report with sections for each boot.
 
 - startup phases;
 - for each helper cold launch:

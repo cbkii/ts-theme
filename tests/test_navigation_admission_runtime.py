@@ -33,5 +33,5 @@ System.out.println("PASS token-owned exclusive automatic navigation admission");
             source = root / 'com/cbkii/ts18launcher/navigation/NavigationAutomaticAdmission.java'
             source.parent.mkdir(parents=True, exist_ok=True)
             source.write_text(SOURCE.read_text())
-            subprocess.run(['javac', '-d', str(root), str(test), str(source)], check=True, timeout=30)
+            subprocess.run(['java', '-m', 'jdk.compiler/com.sun.tools.javac.Main', '-d', str(root), str(test), str(source)], check=True, timeout=30)
             subprocess.run(['java', '-cp', str(root), 'Harness'], check=True, timeout=10)

@@ -1,5 +1,6 @@
 """Run the production row against a scrolling line and inspect its drawn mask."""
 from pathlib import Path
+from test_navigation_controller_recovery import has_java_compiler
 import shutil
 import subprocess
 import tempfile
@@ -9,7 +10,7 @@ SRC = Path(__file__).resolve().parents[1] / "launcher/src/main/java/com/cbkii/ts
 
 
 class MetadataFadeRuntime(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("java"), "Java required")
+    @unittest.skipUnless(has_java_compiler(), "JDK required")
     def test_end_hold_is_readable_and_only_the_clipped_edge_fades(self):
         files = {
             "android/annotation/SuppressLint.java": "public @interface SuppressLint {String value();}",
@@ -20,7 +21,9 @@ class MetadataFadeRuntime(unittest.TestCase):
             "android/graphics/Paint.java": """public class Paint {
                 int alpha=255;public void setShader(Shader s){}public void setAlpha(int n){alpha=n;}}""",
             "android/graphics/Canvas.java": """public class Canvas {public int mask;
-                public void drawRect(float l,float t,float r,float b,Paint p){mask=p.alpha;}}""",
+                public void drawRect(float l,float t,float r,float b,Paint p){
+                    if(l!=92||r!=120||t!=0||b!=44)throw new AssertionError("mask outside trailing edge");
+                    mask=p.alpha;}}""",
             "android/view/View.java": """public class View {
                 public static final int VISIBLE=0,IMPORTANT_FOR_ACCESSIBILITY_NO=2;
                 public boolean dirty; public int getWidth(){return 120;} public int getHeight(){return 44;}

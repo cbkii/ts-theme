@@ -329,7 +329,7 @@ final class StartupReadinessCoordinator {
                 if (!screenOff && policy.record(Source.MUSIC).generation == generation
                         && identity.equals(latest.packageName + ":" + latest.engine) && ready(latest))
                     recordObservedReady(MediaSourceKey.MUSIC, now);
-            } else policy.block(Source.MUSIC, generation, "Prepare-only Activity admission blocked", now);
+            } else policy.rejectAlternate(Source.MUSIC, generation, now);
         });
     }
 
@@ -363,7 +363,10 @@ final class StartupReadinessCoordinator {
             if (loaderUi != null) loaderUi.hide();
             navigationBoundary = "not observed";
         }
-        if (newHomeResume && staging == null && !internalHomePause) yielded = false;
+        if (newHomeResume && staging == null && !internalHomePause) {
+            yielded = false;
+            if (!policy.record(Source.MUSIC).activityLaunchAccepted) automaticMusicAttempted = false;
+        }
         internalHomePause = false;
         homeResumed = true;
         if (initialAdmission != null) { main.removeCallbacks(initialAdmission); initialAdmission = null; }

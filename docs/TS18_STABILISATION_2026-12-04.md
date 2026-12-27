@@ -1,5 +1,7 @@
 # TS18 stabilisation — initial corrective stack
 
+This dated record preserves intermediate revisions. Use the [current Auxio pin](../scripts/ci/paired-auxio-source.txt) and the exact signed TESTING metadata for any new qualification. Earlier hardware observations apply only to their recorded revisions.
+
 Baseline: PR #58 `21592804be63aaa7b24927db20f8e3ad33fd5cfb`, descendant of physically tested PR #57 `e60f3b0`. Keep prior signed testing assets unchanged. Companion tested revisions: Auxio #290 `08c78a7`; Maps #86 `2c861a8`. No N3, OEM, SystemUI, radio or native renderer changes.
 
 ## First implementation slice (WP1 / WP2 discovery)
@@ -38,7 +40,7 @@ Authenticated peer invalidations immediately revoke new cold-launch consent, wit
 
 ## Media admission and transport evidence (WP4)
 
-Browser attempt IDs, actual caller UID/PID, resolved component, callback failure versus synchronous exception, and session-token outcomes are logged without extra binds. Auxio #290 adds service/prepare admission and root-result evidence at `38427d29f793134a4db2cfb0579d9ba57f9dade4`; the paired source pin follows this exact revision. Local transport operation IDs distinguish dispatch and result for overlapping commands. These are diagnostic identities, not a new cross-UID acknowledgement protocol or proof of audible playback. Preserve existing one-send/one-observed-commit semantics and no replay. Navigation panel avoids unchanged status/description/visibility writes. CI and physical qualification remain separate.
+Browser attempt IDs, actual caller UID/PID, resolved component, callback failure versus synchronous exception, and session-token outcomes are logged without extra binds. Auxio #290 adds service/prepare admission and root-result evidence at `38427d29f793134a4db2cfb0579d9ba57f9dade4`; that revision provided the initial integration baseline. Local transport operation IDs distinguish dispatch and result for overlapping commands. These are diagnostic identities, not a new cross-UID acknowledgement protocol or proof of audible playback. Preserve existing one-send/one-observed-commit semantics and no replay. Navigation panel avoids unchanged status/description/visibility writes. CI and physical qualification remain separate.
 
 ## Explicit operator and HOME authority
 

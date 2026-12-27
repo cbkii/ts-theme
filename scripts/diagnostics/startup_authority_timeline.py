@@ -87,16 +87,24 @@ def file_key(parts: list[str]) -> tuple | None:
 
 def iter_logs(paths: list[Path], errors: list[dict]) -> Iterator[tuple[str, tuple[str, int], bytes]]:
     """Yield (run, file-order, bytes) per captured logcat file, bounded; unreadable inputs go to errors."""
+    def read_loose(path, parts):
+        try:
+            data = _read(path)
+        except OSError as failure:
+            errors.append(dict(input=path.name, error=type(failure).__name__, note="incomplete loose input"))
+            return
+        yield run_key(parts), file_key(parts), data
+
     for path in paths:
         if path.is_file() and file_key(list(path.resolve().parts)):
-            yield run_key(path.resolve().parts), file_key(list(path.resolve().parts)), _read(path)
+            yield from read_loose(path, list(path.resolve().parts))
         elif path.is_dir():
             for file in sorted(path.rglob("*")):
                 # Relative to the parent so a single boot folder passed directly keeps its name.
                 parts = list(file.relative_to(path.parent).parts)
                 key = file_key(parts)
                 if key and file.is_file() and not file.is_symlink():
-                    yield run_key(parts), key, _read(file)
+                    yield from read_loose(file, parts)
         elif path.is_file():
             try:
                 with tarfile.open(path, "r:*") as tar:
@@ -203,6 +211,7 @@ def root_work(media: list[dict], nav: list[dict], as_elapsed, origin_ms: int | N
 
 def analyse_run(events: list[dict], incident: dict[str, bytes] | None = None) -> dict:
     phases, media, nav = {}, [], []
+    first_owner = None
     offsets, boot_ids, process_starts = [], set(), 0
     for event in events:
         if event["tag"] == "TS18Startup":
@@ -218,6 +227,10 @@ def analyse_run(events: list[dict], incident: dict[str, bytes] | None = None) ->
                 offsets.append(elapsed - event["mono_ms"])
             if "boot_id" in detail:
                 boot_ids.add(detail["boot_id"])
+            if first_owner is None:
+                first_owner = event["pid"]
+            elif event["pid"] != first_owner or process_starts > 1:
+                continue
             phases.setdefault(name, dict(elapsed_ms=elapsed, process_ms=int(match.group(3)),
                                          detail={k: v for k, v in detail.items() if k != "boot_id"}))
         elif event["tag"] == "TS18Media":
@@ -282,13 +295,13 @@ def analyse_run(events: list[dict], incident: dict[str, bytes] | None = None) ->
                          dispatch_to_windowed_ms=(done["mono_ms"] - dispatch) if done else None,
                          dispatch_mono_ms=dispatch))
 
-    # Consent age at each dispatch: the latest accepted ON sample at or before it.
+    # Consent age at each dispatch: only the latest accepted sample can establish ON.
     accepted = [m for m in media if m["surface"] == "compact-startup" and m["event"] == "accepted-evidence"]
     consent = []
     for launch in cold:
         at = as_elapsed(launch["dispatch_mono_ms"])
         prior = [m for m in accepted if m["elapsed_ms"] <= at]
-        last_on = next((m for m in reversed(prior) if m["detail"].get("consent") == "ON"), None)
+        last_on = prior[-1] if prior and prior[-1]["detail"].get("consent") == "ON" else None
         sampled = last_on["detail"].get("sampledAt", "") if last_on else ""
         age = at - int(sampled) if sampled.isdigit() else None
         consent.append(dict(transaction=launch["transaction"], consent_age_ms=age,
@@ -431,7 +444,11 @@ def incident_samples(files: dict[str, bytes], masks: list[dict]) -> list[dict]:
             continue
         sample = dict(sample=cols[0], start_ms=int(spans["dumpsys input"][0] * 1000), mask_windows=[])
         for source, name in (("dumpsys input", f"{cols[0]}-input.txt"), ("dumpsys window", f"{cols[0]}-windows.txt")):
-            text = files.get(name, b"")[:MAX_INCIDENT_BYTES].decode("utf-8", "replace")
+            column = 5 if source == "dumpsys input" else 6
+            if len(cols) <= column or cols[column] != "0" or not files.get(name):
+                sample.setdefault("incomplete", []).append(source)
+                continue
+            text = files[name][:MAX_INCIDENT_BYTES].decode("utf-8", "replace")
             start, end = (int(v * 1000) for v in spans[source])
             for title in sorted(set(MASK_TITLE.findall(text))):
                 mine = [m for m in masks if m["title"] == title and m["attached_ms"] <= end]
@@ -673,6 +690,8 @@ def markdown(report: dict) -> str:
                        f"held {mask['hold_ms']} ms, removal: {cell(mask['removal'])}")
         for sample in r["input_incident_samples"]:
             seen = ", ".join(f"{w['source']}: {short(w['title'])} {w['trace_state']}" for w in sample["mask_windows"])
+            if sample.get("incomplete"):
+                seen = (seen + " " if seen else "") + "incomplete: " + ", ".join(sample["incomplete"])
             out.append(f"- Input-incident sample {sample['sample']} at {sample['start_ms']} ms: "
                        f"{seen or 'no launcher mask window listed'}")
         work = r["root_work"]

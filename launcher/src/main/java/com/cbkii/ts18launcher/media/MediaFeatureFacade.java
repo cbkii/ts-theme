@@ -50,6 +50,7 @@ public final class MediaFeatureFacade {
         final boolean compareGeneration;
         final long epoch;
         MediaSourceState confirmedReplacement;
+        MediaCommandResult confirmedResult;
 
         Handover(MediaSourceKey target, MediaBackend backend, String packageName,
                  MediaSourceState owner, long epoch) {
@@ -270,7 +271,7 @@ public final class MediaFeatureFacade {
         final Handover captured = handover;
         MediaBackend.ResultCallback completion = result -> {
             if (captured != null) commitHandover(key, captured, result);
-            if (wantsPlay) settleCrossedPlay(key, epoch, result);
+            if (wantsPlay) settleCrossedPlay(key, epoch);
             if (callback != null) callback.onResult(result);
         };
         if (resumeOnly && requested.playing(key, packageName)) {
@@ -307,6 +308,7 @@ public final class MediaFeatureFacade {
                 if (replacement.playing() && replacement.sessionIdentity != null) {
                     // Only the outstanding Play's own bounded completion may finish this.
                     handover.confirmedReplacement = replacement;
+                    handover.confirmedResult = result;
                     pendingHandover.put(key, handover);
                 }
                 return;
@@ -315,7 +317,7 @@ public final class MediaFeatureFacade {
         if (now.playing(target, handover.packageName)) now.pauseForHandover(target);
     }
 
-    private void settleCrossedPlay(MediaSourceKey key, long epoch, MediaCommandResult result) {
+    private void settleCrossedPlay(MediaSourceKey key, long epoch) {
         MediaSourceKey other = key.opposite();
         Handover pending = pendingHandover.get(other);
         if (pending == null || pending.confirmedReplacement == null
@@ -329,7 +331,7 @@ public final class MediaFeatureFacade {
             pendingHandover.remove(other);
             return;
         }
-        commitHandover(other, pending, result);
+        commitHandover(other, pending, pending.confirmedResult);
     }
 
     private MediaBackend backend(MediaSourceKey key) {

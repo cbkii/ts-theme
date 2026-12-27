@@ -49,7 +49,7 @@ class NotificationAccessBootstrapTest(unittest.TestCase):
         self.assertIn("MediaListenerService.setDemand(legacy)", APP)
         # The resumed HOME owns freshness. A second Application refresh races
         # this handoff when the previous Activity receives a late pause.
-        home = (ROOT / "launcher/src/main/java/com/cbkii/ts18launcher/LauncherActivity.java").read_text()
+        home = (ROOT / "launcher/src/main/java/com/cbkii/ts18launcher/LauncherActivity.java").read_text(encoding="utf-8")
         resume = home.split("protected void onResume()", 1)[1].split("@Override", 1)[0]
         self.assertIn("ProcessMediaSessionMonitor.setVisible(this, true);", resume)
         visible = MONITOR.split("static void setVisible(", 1)[1].split("static void observeExternal(", 1)[0]

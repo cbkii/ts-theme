@@ -39,16 +39,21 @@ final class RootShell {
 
     /** Includes output-drain and process teardown in the caller's remaining budget. */
     static Result runWithin(String command, long budgetMillis) {
+        return runWithin(command, budgetMillis, null);
+    }
+
+    static Result runWithin(String command, long budgetMillis, java.util.function.BooleanSupplier admission) {
         if (budgetMillis < 100L || Thread.currentThread().isInterrupted())
             return new Result(false, -1, "deadline before admission");
-        return runInternal(command, Math.max(1L, (budgetMillis + 999L) / 1000L), budgetMillis, true);
+        return runInternal(command, Math.max(1L, (budgetMillis + 999L) / 1000L), budgetMillis, true, admission);
     }
 
     private static Result runInternal(String command, long shellTimeoutSeconds, long waitMillis) {
-        return runInternal(command, shellTimeoutSeconds, waitMillis, false);
+        return runInternal(command, shellTimeoutSeconds, waitMillis, false, null);
     }
 
-    private static Result runInternal(String command, long shellTimeoutSeconds, long waitMillis, boolean strict) {
+    private static Result runInternal(String command, long shellTimeoutSeconds, long waitMillis, boolean strict,
+                                      java.util.function.BooleanSupplier admission) {
         long deadline = android.os.SystemClock.elapsedRealtime() + waitMillis;
         if (command == null || command.isEmpty()) {
             return traced(command, new Result(false, -1, "invalid root command"));
@@ -64,9 +69,12 @@ final class RootShell {
                     + shellTimeoutSeconds
                     + " /system/bin/sh -c "
                     + shellQuote(command);
-            process = new ProcessBuilder("su", "-c", wrapped)
-                    .redirectErrorStream(true)
-                    .start();
+            ProcessBuilder builder = new ProcessBuilder("su", "-c", wrapped).redirectErrorStream(true);
+            // Final admission after setup and tracing. The worker owns an admitted command
+            // from here; no UI thread ever waits for process creation or shell completion.
+            if (admission != null && !admission.getAsBoolean())
+                return new Result(true, -1, "FAIL code=STALE_PRESENTATION");
+            process = builder.start();
 
             final Process drainingProcess = process;
             drainer = new Thread(() -> drain(drainingProcess, output), "ts18-root-output");

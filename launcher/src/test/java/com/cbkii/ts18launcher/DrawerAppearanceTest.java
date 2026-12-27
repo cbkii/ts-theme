@@ -118,8 +118,23 @@ public class DrawerAppearanceTest {
             UiPersonalizationPrefs.setQuickIcon(activity, 0, SlotIconCatalog.VALUES[1]);
             ShortcutEditorView custom = new ShortcutEditorView(activity, false, 0, () -> {});
             assertEquals(1, boundPreviews(custom));
+            assertEquals(1, tintedResources(custom));
             assertEquals(TARGET, LauncherPrefs.packageFor(activity, LauncherPrefs.QUICK_KEYS[0]));
         }
+    }
+
+    private static int tintedResources(View view) {
+        if (view instanceof ImageView && view.getTag(R.id.catalog_icon_target) == null) {
+            ImageView image = (ImageView) view;
+            assertTrue(image.getDrawable() != null && image.getColorFilter() != null);
+            return 1;
+        }
+        int count = 0;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); ++i) count += tintedResources(group.getChildAt(i));
+        }
+        return count;
     }
 
     private static int boundPreviews(View view) {

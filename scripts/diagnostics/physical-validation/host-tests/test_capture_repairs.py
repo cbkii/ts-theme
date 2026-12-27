@@ -30,6 +30,7 @@ class CaptureRepairTests(unittest.TestCase):
                  'host', str(mod/'lib.sh'), str(run)],
                 capture_output=True, text=True, timeout=8)
             self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual('0', (run/'short.rc').read_text().strip())
             self.assertIn('payload_bytes=3', (run/'short.meta').read_text())
             self.assertIn('cap_state=BELOW_CAP', (run/'short.meta').read_text())
             self.assertIn('payload_bytes=64', (run/'long.meta').read_text())

@@ -440,7 +440,7 @@ final class NavigationWindowController {
         homeStopped = false; internalHomeStop = false;
         String profile = TestingProfiles.navigation(activity) + "/" + TestingProfiles.transition(activity);
         if (!profile.equals(testingProfile)) {
-            testingProfile = profile; cancelActiveOperation(); beginReacquisitionGeneration();
+            testingProfile = profile; pendingHomeReturn = 0; cancelActiveOperation(); beginReacquisitionGeneration();
         }
         pendingSuspendReason = "";
         focusGeneration++; pendingDeparture = false;
@@ -612,7 +612,7 @@ final class NavigationWindowController {
         return openFullscreenNow(selectedPackage(), pendingFullscreenLocation);
     }
 
-    void destroy() { cancelPeerWait(); clearExplicitAdmission(); compactStartup.close(); cancelActiveOperation(); cancelRecovery(); overlayGate.cancel(); finishPresentationCallback(false); authorityGeneration++; activeOperationId = 0; state = State.DESTROYED; destroyBackendInstance(); }
+    void destroy() { pendingHomeReturn = 0; cancelPeerWait(); clearExplicitAdmission(); compactStartup.close(); cancelActiveOperation(); cancelRecovery(); overlayGate.cancel(); finishPresentationCallback(false); authorityGeneration++; activeOperationId = 0; state = State.DESTROYED; destroyBackendInstance(); }
 
     void whenHomePresented(java.util.function.Consumer<Boolean> callback) {
         if (callback == null) return;
@@ -1260,8 +1260,19 @@ final class NavigationWindowController {
         if (backend != null) { backend.setPresentationEpoch(presentationEpoch); backend.setDeadline(deadline); }
         operationTimeout = () -> {
             if (activeOperationId != operation || state == State.DESTROYED) return;
+            // Superseding goals clear the authenticated return in desire(). A timeout
+            // of the earlier operation cannot cancel a newer, still valid HOME request.
+            boolean returning = pendingHomeReturn > 0 && SystemClock.elapsedRealtime() < pendingHomeReturnUntil;
             cancelActiveOperation();
-            if (!retryRequested && !fullscreenRequested) latchFailure(selectedPackage(), configuredMode, "ACTION_TIMEOUT");
+            if (maintenanceUntil > 0L || returning) {
+                needsValidation = true;
+                needsPresentation = true;
+                if (state == State.SUSPENDING) {
+                    state = State.SUSPENDED;
+                    overlayGate.onSettled();
+                }
+            } else if (!retryRequested && !fullscreenRequested)
+                latchFailure(selectedPackage(), configuredMode, "ACTION_TIMEOUT");
             drainPendingWork();
         };
         activity.getWindow().getDecorView().postDelayed(operationTimeout, deadline - now);
@@ -1315,7 +1326,6 @@ final class NavigationWindowController {
         return true;
     }
     private void cancelActiveOperation() {
-        pendingHomeReturn = 0;
         manualOperationId = 0;
         yieldedOperationId = 0;
         normalBootstrapInFlight = false;

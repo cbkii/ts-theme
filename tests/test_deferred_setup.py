@@ -7,6 +7,10 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+from test_navigation_controller_recovery import has_java_compiler
+
+
+@unittest.skipUnless(has_java_compiler(), "JDK required")
 class DeferredSetupTest(unittest.TestCase):
     def test_offer_survives_only_undisturbed_first_home(self):
         src = (ROOT / 'launcher/src/main/java/com/cbkii/ts18launcher/LauncherActivity.java').read_text()

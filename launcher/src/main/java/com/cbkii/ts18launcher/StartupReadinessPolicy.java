@@ -121,7 +121,8 @@ final class StartupReadinessPolicy {
      * It does not spend another browser attempt or erase the earliest failure. */
     int beginAlternate(Source source, long now) {
         Record r = records.get(source);
-        if (r.state == State.READY || r.state == State.ACTIVE || r.activityLaunchAccepted) return -1;
+        if (r.method != Method.BROWSER || r.attempts == 0 || r.activityLaunchAccepted
+                || (r.state != State.STARTING && r.state != State.FAILED)) return -1;
         if (r.firstFailingBoundary.isEmpty()) r.firstFailingBoundary = "browser connection failed";
         r.state = State.STARTING;
         r.method = Method.ACTIVITY_BOOTSTRAP;
@@ -206,6 +207,18 @@ final class StartupReadinessPolicy {
         r.activityLaunchAccepted = true;
         return true;
     }
+    boolean rejectAlternate(Source source, int generation, long now) {
+        Record r = records.get(source);
+        if (r.method != Method.ACTIVITY_BOOTSTRAP || !block(source, generation,
+                "Prepare-only Activity admission blocked", now)) return false;
+        r.activityLaunchAccepted = false;
+        // Keep the browser attempt count and original failure. Only a new HOME
+        // admission may retry, never another callback from this launch.
+        r.method = Method.BROWSER;
+        r.state = State.FAILED;
+        return true;
+    }
+
     void releaseUnadmitted(Source source, int generation) {
         Record r = records.get(source);
         if (r.generation != generation) return;

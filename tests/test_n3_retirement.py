@@ -41,7 +41,9 @@ class N3RetirementTests(unittest.TestCase):
             "N3DisplayProbe", "n3_path", "shared/n3",
             "n3.experimental.enabled", "N3_VIRTUAL_DISPLAY",
         )
-        for path in sources:
+        runtime = {path for folder in (ROOT / "launcher/src", ROOT / "scripts/ci", ROOT / ".github/workflows")
+                   for path in folder.rglob("*") if path.suffix in (".java", ".kt", ".sh", ".xml", ".yaml", ".yml")}
+        for path in sorted(runtime.union(sources)):
             source = path.read_text(encoding="utf-8")
             for marker in forbidden:
                 self.assertNotIn(marker, source, f"{path} must not expose {marker}")

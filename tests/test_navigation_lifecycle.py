@@ -257,9 +257,9 @@ class NavigationLifecycleTest(unittest.TestCase):
                     env['TS18_HOME_TASK'] = str(overrides['caller_home'])
                 if consent_seconds is not None:
                     now = int(float(Path('/proc/uptime').read_text().split()[0]))
-                    env['TS18_CONSENT_UNTIL_S'] = str(now + consent_seconds)
+                    env['TS18_CONSENT_UNTIL_MS'] = str((now + consent_seconds) * 1000)
                 else:
-                    env.pop('TS18_CONSENT_UNTIL_S', None)
+                    env.pop('TS18_CONSENT_UNTIL_MS', None)
                 return subprocess.run(['/bin/sh', str(script), *args], capture_output=True, text=True,
                                       env=env, timeout=12)
             if parallel:

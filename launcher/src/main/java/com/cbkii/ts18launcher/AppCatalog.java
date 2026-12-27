@@ -195,6 +195,10 @@ final class AppCatalog {
     }
 
     void bindIcon(ImageView view, String target, int size) {
+        bindIcon(view, target, size, R.drawable.ic_shortcut);
+    }
+
+    void bindIcon(ImageView view, String target, int size, int placeholder) {
         int pixels = Math.max(1, Math.min(256, size));
         String pkg = AppResolver.packagePart(target);
         int revision = revisions.getOrDefault(pkg, 0);
@@ -216,7 +220,7 @@ final class AppCatalog {
                 && ((BitmapDrawable) view.getDrawable()).getBitmap() == cached) return;
         view.setTag(R.id.catalog_icon_target, key);
         if (cached != null) { view.setImageDrawable(new BitmapDrawable(app.getResources(), cached)); return; }
-        view.setImageResource(R.drawable.ic_shortcut);
+        view.setImageResource(placeholder);
         if (waiting != null) { waiting.views.add(view); return; }
         IconRequest request = new IconRequest();
         request.views.add(view);

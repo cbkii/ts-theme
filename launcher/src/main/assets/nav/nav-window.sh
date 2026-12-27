@@ -646,9 +646,12 @@ launch_claim_path() {
 
 automatic_receipt_current() {
   [ "$COLD_POLICY" = automatic ] || return 0
-  case "${TS18_CONSENT_UNTIL_S:-}" in ''|*[!0-9]*) return 1;; esac
+  case "${TS18_CONSENT_UNTIL_MS:-}" in ''|*[!0-9]*) return 1;; esac
   read -r consent_uptime _ < /proc/uptime || return 1
-  [ "${consent_uptime%%.*}" -lt "$TS18_CONSENT_UNTIL_S" ]
+  case "$consent_uptime" in *.[0-9][0-9]) ;; *) return 1;; esac
+  consent_cs=${consent_uptime%.*}${consent_uptime#*.}
+  # /proc/uptime truncates to centiseconds. Use the upper bound of that interval.
+  [ "$((consent_cs * 10 + 9))" -lt "$TS18_CONSENT_UNTIL_MS" ]
 }
 
 check_automatic_dispatch() {

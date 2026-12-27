@@ -118,7 +118,7 @@ final class ShortcutEditorView extends LinearLayout {
     private void bindPreview(ImageView image, PreviewIcon preview) {
         if (preview.tint) image.setImageResource(preview.resource);
         else AppCatalog.get(activity).bindIcon(image, preview.target,
-                AutomotiveUi.dimen(activity, R.dimen.ui_drawer_icon));
+                AutomotiveUi.dimen(activity, R.dimen.ui_drawer_icon), preview.resource);
     }
 
     private String targetLabel(String packageKey, String role) {

@@ -497,7 +497,7 @@ public final class DirectSourceEngine {
         // failed only on a transition to ERROR or a later playback timestamp.
         boolean newError = observation.nativeState == PlaybackState.STATE_ERROR
                 && (before == null || before.nativeState != PlaybackState.STATE_ERROR
-                || (before.stateUpdatedMs > 0L && observation.stateUpdatedMs > before.stateUpdatedMs));
+                || (observation.stateUpdatedMs > 0L && observation.stateUpdatedMs > before.stateUpdatedMs));
         if (handoverPause != null && observation.nativeState != PlaybackState.STATE_PLAYING)
             clearHandoverPause();
         Pending prepare = pendingPrepare;

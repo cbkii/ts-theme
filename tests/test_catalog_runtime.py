@@ -37,7 +37,10 @@ class DrawerCatalogRuntime(unittest.TestCase):
             }""",
             "android/content/ComponentName": """public class ComponentName {
                 final String p,n;public ComponentName(String pkg,String name){p=pkg;n=name;}
-                public static ComponentName unflattenFromString(String s){return new ComponentName(s,"");}
+                public static ComponentName unflattenFromString(String s){
+                    int slash=s.indexOf('/');if(slash<0||slash+1==s.length())return null;
+                    String pkg=s.substring(0,slash),name=s.substring(slash+1);
+                    return new ComponentName(pkg,name.startsWith(".")?pkg+name:name);}
                 public String flattenToString(){return p+"/"+n;}
             }""",
             "android/content/pm/ActivityInfo": """public class ActivityInfo {

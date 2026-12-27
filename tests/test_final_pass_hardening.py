@@ -76,6 +76,8 @@ class FinalPassHardeningTest(unittest.TestCase):
         self.assertIn("searchIcon.setColorFilter", appearance)
         # Slot binding owns the final tint and the async icon's identity.
         rail = LAUNCHER.split("private void applyRailConfiguration()", 1)[1].split("private void buildRadioPanel", 1)[0]
+        applied = LAUNCHER.split("private void applyAppearance()", 1)[1].split("\n    }", 1)[0]
+        self.assertLess(applied.index("for (ImageButton button : quickButtons)"), applied.index("applyRailConfiguration()"))
         self.assertIn("ShortcutSlot.bind(this, quickButtons[i]", rail)
         self.assertNotIn("styleRailButton", rail.split("ShortcutSlot.bind", 1)[1])
 

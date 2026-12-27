@@ -258,9 +258,6 @@ public final class NavTaskBridge {
         Method stacks = api.getMethod("getAllStackInfos");
         Method focused = api.getMethod("getFocusedStackInfo");
         Method focus = api.getMethod("setFocusedTask", int.class);
-        Method mode = api.getMethod("setTaskWindowingMode", int.class, int.class, boolean.class);
-        Method resize = api.getMethod("resizeTask", int.class, Rect.class, int.class);
-        Method clear = api.getMethod("resizeStack", int.class, Rect.class, boolean.class, boolean.class, boolean.class, int.class);
         Task task = resolve(stacks.invoke(service), pkg, user, taskId);
         if (task == null) return "FAIL code=TASK_NOT_FOUND";
         request.taskEvidence = task.evidence("before");
@@ -296,6 +293,9 @@ public final class NavTaskBridge {
             return "OK code=SPLASH_FOCUSED user=" + user + " package=" + pkg
                     + " task=" + taskId + " stack=" + expectedStack + " display=0 launched=0 method=N2";
         }
+        Method mode = api.getMethod("setTaskWindowingMode", int.class, int.class, boolean.class);
+        Method resize = api.getMethod("resizeTask", int.class, Rect.class, int.class);
+        Method clear = api.getMethod("resizeStack", int.class, Rect.class, boolean.class, boolean.class, boolean.class, int.class);
         if (sourceReturn) {
             if (task.display != 0 || task.taskCount != 1 || task.activityType != 1 || task.mode != 1 || task.foreignTop
                     || !a[3].equals(task.component)) throw new IllegalStateException("TASK_AUTHORITY_CHANGED");

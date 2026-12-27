@@ -124,6 +124,7 @@ class AutomotiveUiStateTests(unittest.TestCase):
         self.assertIn('"Sidebar shortcut "', editor)
         self.assertIn('"Drawer shortcut "', editor)
         self.assertIn("AppCatalog.get(activity).bindIcon(image, preview.target,", editor)
+        self.assertIn("new PreviewIcon(RoleIconCatalog.icon(role), LauncherPrefs.packageFor(activity, packageKey))", editor)
         self.assertIn("bindPreview(tile, preview)", editor)
         self.assertIn("bindPreview(icon, preview)", editor)
         self.assertNotIn("getPackageManager()", editor)

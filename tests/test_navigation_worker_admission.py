@@ -76,6 +76,12 @@ class RootShell {
     static boolean allow;
     static int calls, reconciles;
     static boolean refuse;
+    static Runnable beforeStart;
+    static Result runWithin(String c,long d,java.util.function.BooleanSupplier gate){
+        if(beforeStart!=null){beforeStart.run();beforeStart=null;}
+        if(gate.getAsBoolean())return runWithin(c,d);
+        Result r=new Result();r.completed=true;r.exitCode=-1;r.output="FAIL code=STALE_PRESENTATION";return r;
+    }
     static Result runWithin(String c,long d){
         if (c.contains(" reconcile-claim ")) {
             if(!c.contains(" TS18_COLD_POLICY=deny ")) throw new AssertionError("claim cleanup took launch authority");
@@ -160,7 +166,9 @@ public class Harness {
         if (!helper.beginOperation(15000,3)) throw new AssertionError("denied current generation");
         RootShell.allow=true;
         if(!helper.run("fullscreen",MAPS,"42").success) throw new AssertionError("missing shell dispatch");
-        helper.setPresentationEpoch(4);
+        RootShell.beforeStart=()->helper.setPresentationEpoch(4);
+        if(!helper.run("fullscreen",MAPS,"42").code.equals("STALE_PRESENTATION") || RootShell.calls!=1)
+            throw new AssertionError("epoch changed during command preparation");
         if(!helper.run("fullscreen",MAPS,"42").code.equals("STALE_PRESENTATION") || RootShell.calls!=1)
             throw new AssertionError("replayed superseded shell command");
         if(!helper.beginOperation(15000,4)) throw new AssertionError();

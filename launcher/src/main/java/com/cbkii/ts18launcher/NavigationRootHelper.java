@@ -119,6 +119,12 @@ final class NavigationRootHelper {
         rootHelper = rootDir + "/nav-window.sh";
     }
 
+    private java.util.function.BooleanSupplier sourceAdmission;
+
+    void setSourceAdmission(java.util.function.BooleanSupplier admission) {
+        sourceAdmission = admission;
+    }
+
     synchronized NavigationHelperResult run(String action, String... args) {
         if (operationEpoch != presentationEpoch)
             return NavigationHelperResult.failure("STALE_PRESENTATION", "before helper admission");
@@ -187,7 +193,7 @@ final class NavigationRootHelper {
                 .append(" TS18_STAGE_UNTIL=").append(deadline)
                 .append(" TS18_MASK_TITLE=").append(singleQuote(StartupMaskFocus.activeTitle))
                 .append(" TS18_COLD_POLICY=").append(policy)
-                .append(" TS18_CONSENT_UNTIL_S=").append(mayLaunch ? dispatchedConsentUntil / 1000L : 0L)
+                .append(" TS18_CONSENT_UNTIL_MS=").append(mayLaunch ? dispatchedConsentUntil : 0L)
                 .append(" TS18_METHOD=").append(TestingProfiles.navigation(context))
                 .append(" TS18_TRANSITION=").append(TestingProfiles.transition(context))
                 .append(" /system/bin/sh ").append(singleQuote(rootHelper)).append(' ').append(action)
@@ -198,7 +204,10 @@ final class NavigationRootHelper {
         try {
             if (operationEpoch != presentationEpoch)
                 return NavigationHelperResult.failure("STALE_PRESENTATION", "before shell dispatch");
-            result = executeRoot(command.toString(), budget);
+            RootShell.Result dispatch = RootShell.runWithin(command.toString(), budget,
+                    () -> operationEpoch == presentationEpoch && !Thread.currentThread().isInterrupted()
+                            && (sourceAdmission == null || sourceAdmission.getAsBoolean()));
+            result = new ProcessResult(dispatch.exitCode, dispatch.output, !dispatch.completed);
         } finally {
             releaseAutomaticLaunchClaim();
         }

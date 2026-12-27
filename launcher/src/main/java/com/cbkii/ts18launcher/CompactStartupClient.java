@@ -371,7 +371,7 @@ final class CompactStartupClient {
         int column = c.getColumnIndex(key); return column < 0 ? -1 : c.getInt(column);
     }
     private static long optionalLong(Cursor c, String key) {
-        int column = c.getColumnIndex(key); return column < 0 ? -1L : c.getLong(column);
+        int column = c.getColumnIndex(key); return column < 0 || c.isNull(column) ? -1L : c.getLong(column);
     }
     private void traceFailure(String phase, Exception error) {
         String reason = error.getMessage();

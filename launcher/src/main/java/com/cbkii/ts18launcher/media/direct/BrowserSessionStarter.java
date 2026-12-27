@@ -134,8 +134,8 @@ final class BrowserSessionStarter implements DirectSourceEngine.Starter {
     private void begin(String packageName, Set<Object> owners) {
         ComponentName service = connector.resolve(packageName);
         if (service == null) {
-            events.onStartDiagnostic(packageName, "outcome=failed phase=resolution reason=no-single-eligible-service");
-            events.onStartFailed(packageName, "has no single background media service"); return;
+            events.onStartDiagnostic(packageName, "outcome=failed phase=resolution reason=service-resolution-unavailable");
+            events.onStartFailed(packageName, "could not resolve a single background media service"); return;
         }
         if (!connector.userUnlocked()) {
             // Neither the launcher nor an ordinary player is direct-boot aware: a bind now is
