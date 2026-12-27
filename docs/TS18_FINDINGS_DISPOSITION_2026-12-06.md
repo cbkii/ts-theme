@@ -83,4 +83,4 @@ Cold-bind interpretation, verified against the AOSP 10 sources (`MediaBrowser`, 
 
 ## Test-environment note
 
-Several host harnesses assume a non-root user and a clean JVM stderr. Run as root, or with an injected `JAVA_TOOL_OPTIONS` banner, they fail spuriously (`test_root_task_session_server`, `test_navigation_lifecycle`). `test_campaign` native-worker interruption also depends on process-group signalling that some sandboxes do not provide. CI runs as a normal user.
+Several host harnesses assume a non-root user and a clean JVM stderr. Run as root, or with an injected `JAVA_TOOL_OPTIONS` or `_JAVA_OPTIONS` banner (unset both), they fail spuriously (`test_root_task_session_server`, `test_navigation_lifecycle`). `test_campaign` native-worker interruption also depends on process-group signalling that some sandboxes do not provide. CI runs as a normal user.

@@ -8,6 +8,7 @@ import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.BitmapDrawable;
@@ -219,8 +220,8 @@ final class AppCatalog {
         if (cached != null && key.equals(previous) && view.getDrawable() instanceof BitmapDrawable
                 && ((BitmapDrawable) view.getDrawable()).getBitmap() == cached) return;
         view.setTag(R.id.catalog_icon_target, key);
-        if (cached != null) { view.setImageDrawable(new BitmapDrawable(app.getResources(), cached)); return; }
-        view.setImageResource(placeholder);
+        if (cached != null) { showIcon(view, cached); return; }
+        showPlaceholder(view, placeholder);
         if (waiting != null) { waiting.views.add(view); return; }
         IconRequest request = new IconRequest();
         request.views.add(view);
@@ -247,9 +248,21 @@ final class AppCatalog {
                 icons.put(key, result);
                 for (ImageView image : request.views) {
                     if (key.equals(image.getTag(R.id.catalog_icon_target)))
-                        image.setImageDrawable(new BitmapDrawable(app.getResources(), result));
+                        showIcon(image, result);
                 }
             });
         });
+    }
+
+    // Placeholders are white glyphs, which vanish on the Day drawer and editor surfaces.
+    // Tint them as ShortcutSlot tints role icons. A real app icon is never tinted.
+    private void showPlaceholder(ImageView view, int placeholder) {
+        view.setImageResource(placeholder);
+        view.setImageTintList(ColorStateList.valueOf(AutomotiveUi.color(app, R.color.ui_icon)));
+    }
+
+    private void showIcon(ImageView view, Bitmap bitmap) {
+        view.setImageTintList(null);
+        view.setImageDrawable(new BitmapDrawable(app.getResources(), bitmap));
     }
 }
