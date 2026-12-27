@@ -178,6 +178,16 @@ static void recoveryEdge(String edge) {
    android.view.View.drain();
    check(RawFreeformTaskBackend.verifies==0&&RawFreeformTaskBackend.presents==1,"new host caused duplicate task work");
    break;
+ case "timeout-back":
+   c=start(p);android.view.View.drain();
+   RawFreeformTaskBackend.delayed=true;c.restorePresentationAfterStaging();
+   android.os.SystemClock.now=RawFreeformTaskBackend.deadline-500;
+   long receipt=android.os.SystemClock.now;
+   CompactStartupClient.back(42);
+   RawFreeformTaskBackend.delayed=false;android.view.View.drain();
+   check(RawFreeformTaskBackend.homeReturns==1&&RawFreeformTaskBackend.deadline==receipt+12000,
+         "timeout dropped current BACK or extended its deadline");
+   break;
  case "superseded-back":
  case "expired-back":
  case "queued-back":
@@ -720,7 +730,7 @@ public static void main(String[] args)throws Exception{
                                      'com.cbkii.ts18launcher.Harness'], check=True, text=True)
             self.assertEqual(0, result.returncode)
             for edge in ('drawer', 'return', 'new-host', 'hidden', 'ROOT_UNAVAILABLE', 'USER_ACTIVITY',
-                         'superseded-back', 'expired-back', 'queued-back', 'touch-retry'):
+                         'superseded-back', 'expired-back', 'queued-back', 'timeout-back', 'touch-retry'):
                 with self.subTest(edge=edge):
                     subprocess.run(['java', '-cp', str(root / 'classes'),
                                     'com.cbkii.ts18launcher.Harness', edge], check=True, text=True)

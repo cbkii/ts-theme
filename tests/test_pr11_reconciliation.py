@@ -67,7 +67,8 @@ class Pr11ReconciliationTests(unittest.TestCase):
         self.assertIn("TASK_OBSERVATION_UNCERTAIN", present)
         self.assertIn("return verified", present)
         self.assertIn('return helper.run("status-shell", packageName, "0")', corroborate)
-        self.assertIn('!live.success && "TASK_NOT_FOUND".equals(live.code)', backend)
+        retry = backend.split("private NavigationHelperResult retryKnownTaskMiss(", 1)[1].split("\n    }", 1)[0]
+        self.assertIn('!live.success && "TASK_NOT_FOUND".equals(live.code)', retry)
         self.assertNotIn('pidof', corroborate)
 
     def test_parked_known_task_is_focused_before_reporting_windowed(self):

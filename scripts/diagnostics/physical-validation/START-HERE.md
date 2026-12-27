@@ -4,6 +4,19 @@ Use only the APKs named in the final accompanying selection. Keep the existing r
 The module records the screen and logs automatically; normal recording needs no Termux commands.
 Recordings are silent. Your notes establish whether the right track/station was audible.
 
+## Map startup and return checks
+
+Use the matching rows in [TEST-MATRIX.tsv](TEST-MATRIX.tsv) and record the exact builds.
+Use only approved observations. These checks do not require enabling a recorder.
+Leave an unobserved row as `NOT_RUN` and restore the original preferences afterwards.
+
+- `AUTO_COLD_ON` — With automatic startup enabled, leave HOME untouched. Check that only one
+  acquisition occurs and the map is visible. Internal preparation must not count as a first tap.
+- `AUTO_COLD_OFF_UNKNOWN` — With startup disabled or the preference naturally unavailable,
+  check that automatic launch stays idle before trying **Restore map here** once.
+- `OWN_SCREEN` — Open Maps Settings, leave it open and verify HOME does not interrupt it.
+  Return to the map and verify the same task resumes.
+
 ## Phase 1 — Install and prepare
 
 1. Park safely. Allow at least 256 MiB free in internal shared storage.
