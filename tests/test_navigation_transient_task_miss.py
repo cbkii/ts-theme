@@ -74,8 +74,9 @@ class NavigationTransientTaskMissTest(unittest.TestCase):
     def test_present_backend_stops_before_mutation_when_observation_is_uncertain(self):
         present = between(BACKEND, "@Override public void present", "@Override public void verify")
         uncertain = present.split('if ("TASK_OBSERVATION_UNCERTAIN".equals(verified.code)', 1)[1].split(
-            'if ("TASK_NOT_FOUND"', 1
+            'if (!verified.repairableGeometry())', 1
         )[0]
+        self.assertIn("if (!verified.repairableGeometry()) return verified", present)
         self.assertIn("return verified", uncertain)
         self.assertNotIn('helper.run("present-native"', uncertain)
         self.assertIn("rememberKnownTask(result, packageName, taskId)", present)

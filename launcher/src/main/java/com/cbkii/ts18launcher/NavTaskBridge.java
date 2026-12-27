@@ -215,6 +215,7 @@ public final class NavTaskBridge {
                         Integer.parseInt(a[5]), Integer.parseInt(a[6]));
                 if (hint <= 0 || wanted.isEmpty()) throw new IllegalArgumentException("BAD_BOUNDS");
                 if (task.mode != 5) return "FAIL code=WINDOWING_MODE_MISMATCH";
+                if (task.bounds == null) return "FAIL code=TASK_OBSERVATION_UNCERTAIN";
                 if (!wanted.equals(task.bounds)) return "FAIL code=BOUNDS_MISMATCH";
             }
             return "OK code=" + ("status".equals(a[0]) ? "STATUS" : "VERIFIED_NATIVE")
@@ -301,7 +302,10 @@ public final class NavTaskBridge {
         } else if ("park-windowed".equals(action)) requireParkable(task);
         else requireMap(task);
         boolean departure = "background-fullscreen".equals(action);
-        foreground(request, focused.invoke(service), taskId, homeId, user, departure);
+        // A task already in freeform has no mode mutation. Keep the fresh foreground
+        // checks immediately before resize and focus, without probing twice before either.
+        boolean alreadyCompact = "resume-windowed".equals(action) && task.mode == 5;
+        if (!alreadyCompact) foreground(request, focused.invoke(service), taskId, homeId, user, departure);
         if ("return-home".equals(action) || "park-windowed".equals(action) || sourceReturn) {
             if ("park-windowed".equals(action) && task.mode != 5)
                 throw new IllegalStateException("SUSPEND_MODE_MISMATCH");
@@ -349,6 +353,7 @@ public final class NavTaskBridge {
             boolean wasFullscreen = task.mode == 1;
             if (task.mode != 5) mode.invoke(service, taskId, 5, false);
             task = awaitMap(request, service, stacks, pkg, user, taskId);
+            if (alreadyCompact && task.mode != 5) throw new IllegalStateException("TASK_AUTHORITY_CHANGED");
             if (!target.equals(task.bounds)) {
                 foreground(request, focused.invoke(service), taskId, homeId, user, false);
                 resize.invoke(service, taskId, target, 0);

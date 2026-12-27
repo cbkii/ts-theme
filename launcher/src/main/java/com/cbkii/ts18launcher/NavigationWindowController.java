@@ -827,8 +827,8 @@ final class NavigationWindowController {
                 return;
             }
             if ("TASK_NOT_FOUND".equals(result.code)) { activeTaskId = -1; scheduleRecovery(pkg, "TASK_NOT_FOUND"); drainPendingWork(); return; }
-            if ("TASK_AMBIGUOUS".equals(result.code) || "COMPONENT_MISMATCH".equals(result.code)) { latchFailure(pkg, configuredMode, result.code); drainPendingWork(); return; }
-            startPresent(pkg, component, currentTarget(target), taskId);
+            if (result.repairableGeometry()) startPresent(pkg, component, currentTarget(target), taskId);
+            else { latchFailure(pkg, configuredMode, result.code); drainPendingWork(); }
         });
     }
 
@@ -859,8 +859,9 @@ final class NavigationWindowController {
                 scheduleRecovery(pkg, "TASK_NOT_FOUND");
                 drainPendingWork(); return;
             }
-            // One active repair transaction before exposing manual Retry.
-            startPresent(pkg, component, currentTarget(target), taskId);
+            // A focus refusal or an uncertain transaction cannot authorise a different mutation.
+            if (result.repairableGeometry()) startPresent(pkg, component, currentTarget(target), taskId);
+            else { latchFailure(pkg, configuredMode, result.code); drainPendingWork(); }
         });
     }
 

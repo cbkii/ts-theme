@@ -107,6 +107,9 @@ public void resizeStack(int id,Rect b,boolean d,boolean p,boolean a,int duration
             'new ProcessBuilder("/bin/cat", System.getenv("FOCUS_FILE"))',
         )
         assert 'new ProcessBuilder("/bin/cat"' in source
+        source = source.replace('String text = NavWindowProbe.read(',
+            'if ("bootstrap".equals(System.getenv("CASE"))) System.out.println("DUMP " + scope);'
+            'String text = NavWindowProbe.read(')
         stubs["NavTaskBridge.java"] = source
         stubs["NavWindowProbe.java"] = SOURCE.with_name("NavWindowProbe.java").read_text()
         stubs["NavCompactConsent.java"] = SOURCE.with_name("NavCompactConsent.java").read_text()
@@ -263,6 +266,8 @@ public void resizeStack(int id,Rect b,boolean d,boolean p,boolean a,int duration
         second = self.request(child, fields, 2)
         self.assertFalse(any(x.startswith(("MODE", "RESIZE")) for x in second))
         self.assertIn("OK code=RESUMED_NATIVE", second[-1])
+        # Each focus mutation still requires a fresh token sandwich.
+        self.assertEqual(["DUMP displays", "DUMP displays", "FOCUS 42"], second[:-1])
         self.finish(child)
 
     def test_dialog_foreign_and_shared_stack_cannot_be_repaired_or_focused(self):

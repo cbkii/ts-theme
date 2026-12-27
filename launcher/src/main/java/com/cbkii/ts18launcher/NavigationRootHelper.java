@@ -41,6 +41,9 @@ final class NavigationRootHelper {
         return epoch == presentationEpoch;
     }
     private int reconciledMapTask = -1;
+    private int claimAttemptTask = -1;
+    private long claimAttemptEpoch;
+    private int claimStages;
     void setPresentationEpoch(long epoch) {
         presentationEpoch = epoch;
         RootTaskSession.get(context).epoch(epoch);
@@ -158,14 +161,7 @@ final class NavigationRootHelper {
                     ? session.runCurrent(until, fields.toArray(new String[0]))
                     : session.run(operationEpoch, until, fields.toArray(new String[0]));
             if (fast != null && !"BRIDGE_API_UNSUPPORTED".equals(fast.code)) {
-                if (mapFastPath && fast.success && fast.userId == AndroidUserId.current()
-                        && fast.displayId == 0 && fast.taskId > 0 && fast.taskId != reconciledMapTask
-                        && "app.organicmaps.incar/app.organicmaps.MwmActivity".equals(fast.component)) {
-                    // The same claim owner completes accepted work whether shell or broker
-                    // first observed the map. This verb independently rechecks its exact task.
-                    NavigationHelperResult reconciled = run("reconcile-claim", args[0], Integer.toString(fast.taskId));
-                    if (reconciled.success) reconciledMapTask = fast.taskId;
-                }
+                if (mapFastPath) reconcileAdoptedMap(action, args, fast);
                 return fast;
             }
         }
@@ -177,13 +173,21 @@ final class NavigationRootHelper {
         long budget = Math.min(COMMAND_TIMEOUT_MS, remaining() - 500L);
         if (budget < 1000L) return NavigationHelperResult.failure("ACTION_TIMEOUT", "after helper installation");
         long shellDeadline = (android.os.SystemClock.elapsedRealtime() + budget) / 1000L;
+        // Maintenance, probes and a known-task repair cannot start another task.
+        boolean mayLaunch = "fullscreen".equals(action)
+                || ("present-native".equals(action) && args.length == 8 && "0".equals(args[6]));
+        String policy = mayLaunch ? dispatchColdPolicy() : "deny";
+        if (mayLaunch && !"deny".equals(policy)) {
+            reconciledMapTask = -1;
+            claimAttemptTask = -1;
+        }
         StringBuilder command = new StringBuilder("TS18_DEADLINE_S=").append(shellDeadline)
                 .append(" TS18_STATE_DIR=").append(singleQuote(rootDir))
                 .append(" TS18_HOME_TASK=").append(homeTaskId)
                 .append(" TS18_STAGE_UNTIL=").append(deadline)
                 .append(" TS18_MASK_TITLE=").append(singleQuote(StartupMaskFocus.activeTitle))
-                .append(" TS18_COLD_POLICY=").append(dispatchColdPolicy())
-                .append(" TS18_CONSENT_UNTIL_S=").append(dispatchedConsentUntil / 1000L)
+                .append(" TS18_COLD_POLICY=").append(policy)
+                .append(" TS18_CONSENT_UNTIL_S=").append(mayLaunch ? dispatchedConsentUntil / 1000L : 0L)
                 .append(" TS18_METHOD=").append(TestingProfiles.navigation(context))
                 .append(" TS18_TRANSITION=").append(TestingProfiles.transition(context))
                 .append(" /system/bin/sh ").append(singleQuote(rootHelper)).append(' ').append(action)
@@ -208,6 +212,31 @@ final class NavigationRootHelper {
             return NavigationHelperResult.failure("HELPER_EXIT_" + result.exitCode, result.output);
         }
         return parsed;
+    }
+
+    private void reconcileAdoptedMap(String action, String[] args, NavigationHelperResult result) {
+        // A departure or a foreign result cannot acknowledge a launch. Avoid repeating a
+        // failed shell read on every observation. A verified resume brings new evidence.
+        if (!result.success || result.taskId <= 0 || result.taskId == reconciledMapTask
+                || operationEpoch != presentationEpoch || result.displayId != 0
+                || result.userId != AndroidUserId.current() || !args[0].equals(result.packageName)
+                || !"app.organicmaps.incar/app.organicmaps.MwmActivity".equals(result.component)) return;
+        boolean status = "status".equals(action) && args.length == 2 && "STATUS".equals(result.code);
+        boolean verify = "verify-native".equals(action) && args.length == 6 && "VERIFIED_NATIVE".equals(result.code);
+        boolean resume = "resume-windowed".equals(action) && args.length == 8 && "RESUMED_NATIVE".equals(result.code);
+        if (!status && !verify && !resume) return;
+        String task = Integer.toString(result.taskId);
+        if (!(status && "0".equals(args[1])) && !task.equals(args[status ? 1 : 5])) return;
+        if (result.taskId != claimAttemptTask || claimAttemptEpoch != operationEpoch) {
+            claimAttemptTask = result.taskId;
+            claimAttemptEpoch = operationEpoch;
+            claimStages = 0;
+        }
+        int stage = resume ? 2 : 1;
+        if ((claimStages & stage) != 0) return;
+        claimStages |= stage;
+        NavigationHelperResult reconciled = run("reconcile-claim", args[0], task);
+        if (reconciled.success) reconciledMapTask = result.taskId;
     }
 
     /**

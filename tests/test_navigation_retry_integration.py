@@ -55,7 +55,7 @@ class NavigationRootHelper {
     static final List<String> calls=new ArrayList<>();
     static int live, launches;
     static boolean splash, stayHidden;
-    static String top, evidence;
+    static String top, evidence, resumeFailure;
     private String policy;
     NavigationRootHelper(android.content.Context c) {}
     void setColdLaunchPolicy(String p) { policy=p; }
@@ -95,6 +95,7 @@ class NavigationRootHelper {
         }
         if (action.startsWith("status")) return NavigationHelperResult.parse(task(live,"STATUS"));
         if (!action.equals("resume-windowed") || !top.equals("MwmActivity")) throw new AssertionError(calls.toString());
+        if(resumeFailure!=null) return NavigationHelperResult.failure(resumeFailure,"");
         return NavigationHelperResult.parse(task(live,"RESUMED_NATIVE"));
     }
 }
@@ -177,7 +178,30 @@ public class Harness extends NavigationRootHelper {
         }
         c.destroy(); splash=false;
     }
+    static void guardedFailure(String code)throws Exception {
+        View.jobs.clear();calls.clear();launches=0;live=42;top="MwmActivity";evidence=null;
+        android.os.SystemClock.now=1000;
+        TestingProfiles.nav="N2";
+        var panel=new NativeNavigationPanel();
+        var c=new NavigationWindowController(new android.app.Activity(),panel);
+        c.onHomeVisible();
+        Handler.deliver();
+        CompactStartupClient.next=CompactStartupClient.Snapshot.known();
+        CompactStartupClient.deliver();
+        Handler.deliver();
+        check(c.startupNavigationReady(),"warm startup failed");
+        calls.clear();resumeFailure=code;
+        c.cancelAutomaticColdStart("touch");panel.retry.run();
+        Handler.deliver();
+        View.drain();
+        check(calls.equals(List.of("resume-windowed/42"))&&!c.startupNavigationReady(),
+                "guard refusal granted a weaker repair "+code);
+        c.destroy();resumeFailure=null;
+    }
     public static void main(String[] args)throws Exception {
+        for (String code:List.of("STARTUP_FOCUS_UNKNOWN","HOME_STATE_CHANGED",
+                "TASK_AUTHORITY_CHANGED","ROOT_TRANSACTION_UNCERTAIN","FOCUS_FAILED"))
+            guardedFailure(code);
         hiddenStartup(false);
         hiddenStartup(true);
         runCase(83,"MwmActivity",null);

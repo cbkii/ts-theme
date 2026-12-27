@@ -323,9 +323,8 @@ emit_protocol() {
     "$outcome" "$code" "$ANDROID_USER" "$TASK_ID" "$STACK_ID" "$PKG" "$TASK_COMPONENT" "$DISPLAY_ID" \
     "$WINDOWING_MODE" "$TASK_BOUNDS" "$SUPPORTS_PIP" "$LAUNCHED" "$TRANSACTION" \
     "$HELP_EXIT" "$HELP_WINDOWING_MODE" "$HELP_DISPLAY" "$LAUNCH_EXIT" "$PHASE" "$VISIBLE" "$DRAWN" "$IDENTITY_SOURCE"
-  printf 'method=%s transition=%s geometry=%s overrideBounds=unknown ' "$METHOD" "$TRANSITION" "$GEOMETRY"
-  vendor_state_fields
-  printf '\n'
+  # Vendor properties and files are diagnostic only. Collect them on probe.
+  printf 'method=%s transition=%s geometry=%s overrideBounds=unknown\n' "$METHOD" "$TRANSITION" "$GEOMETRY"
 }
 
 fail() {
@@ -569,8 +568,10 @@ verify_state() {
   expected_mode="$1"
   expected_bounds="$2"
   [ "$DISPLAY_ID" = 0 ] || fail DISPLAY_MISMATCH
+  case "$WINDOWING_MODE" in 1|5) ;; *) fail TASK_OBSERVATION_UNCERTAIN ;; esac
   [ "$WINDOWING_MODE" = "$expected_mode" ] || fail WINDOWING_MODE_MISMATCH
   if [ "$expected_bounds" != any ]; then
+    [ "$TASK_BOUNDS" != unknown ] || fail TASK_OBSERVATION_UNCERTAIN
     [ "$TASK_BOUNDS" = "$expected_bounds" ] || fail BOUNDS_MISMATCH
   fi
 }
@@ -658,14 +659,17 @@ check_automatic_dispatch() {
   fi
 }
 
+# Any earlier accepted or uncertain launch also guards Recents reacquisition.
+check_legacy_claim() {
+  legacy_launch="/data/adb/ts18-launcher/launch-$ANDROID_USER-$PKG-$current_boot"
+  if [ -e "$legacy_launch" ] || [ -L "$legacy_launch" ]; then fail LAUNCH_PENDING; fi
+}
+
 claim_cold_launch() {
   automatic_receipt_current || fail AUTOSTART_DISABLED_OR_UNAVAILABLE "consent_expired_before_claim"
   [ "$COLD_POLICY" != deny ] || fail AUTOSTART_DISABLED_OR_UNAVAILABLE
   launch_claim_path || fail LAUNCH_MARKER_FAILED
-  # Changing runtime storage on upgrade must not forget an accepted/uncertain
-  # current-boot launch. Legacy journals are read-only and need no migration write.
-  legacy_launch="/data/adb/ts18-launcher/launch-$ANDROID_USER-$PKG-$current_boot"
-  if [ -e "$legacy_launch" ] || [ -L "$legacy_launch" ]; then fail LAUNCH_PENDING; fi
+  check_legacy_claim
   automatic_marker="$ROOT_DIR/auto-v1-$ANDROID_USER-$PKG-$current_boot"
   automatic_recovery=""
   if [ "$COLD_POLICY" = automatic ]; then
@@ -749,48 +753,86 @@ check_cold_launch_result() {
   journal_launch accepted
 }
 
+# Match the whole current-boot journal, including a single complete record. Never
+# treat a substring, a damaged write or a reservation as evidence of dispatch.
+settled_claim() {
+  [ -f "$launch_marker/state" ] && [ ! -L "$launch_marker/state" ] || return 1
+  awk '
+    NR == 1 && NF == 7 && $1 ~ /^(accepted|uncertain|observed)$/ &&
+      $2 ~ /^[1-9][0-9]*$/ && $3 ~ /^[0-9]+$/ && $4 ~ /^method=N[12]$/ &&
+      $5 ~ /^transaction=[0-9]+$/ && $6 ~ /^uptime=[0-9]+([.][0-9]+)?$/ &&
+      $7 ~ /^task=(unknown|[1-9][0-9]*)$/ {record=$0}
+    END {if (NR!=1 || record=="") exit 1; print record}' "$launch_marker/state"
+}
+
+# A hinted lookup can hide a competing task. Reuse the full snapshot and
+# require exactly the same active renderer on the default display.
+claim_task_unique() {
+  if [ "$IDENTITY_SOURCE" = activity ]; then
+    claim_task=$(parse_task_snapshot "$PKG" 0) || return 1
+  else
+    claim_task=$(run_bridge status "$PKG" 0 2>/dev/null) || return 1
+  fi
+  read -r claim_kind claim_id claim_stack claim_display claim_mode claim_bounds claim_top claim_pip <<EOF_CLAIM
+$claim_task
+EOF_CLAIM
+  [ "$claim_kind" = FOUND ] && [ "$claim_id" = "$TASK_ID" ] && [ "$claim_display" = 0 ] &&
+    [ "$claim_stack" = "$STACK_ID" ] && [ "$claim_top" = "$TASK_COMPONENT" ]
+}
+
 # Explicit-user recovery of the exact task Recents retains after its Activities finished
 # (Android 10 Back, or an app finish, while the process may stay alive). Resuming that task ID
 # cannot create a second Maps task; an ordinary LAUNCHER intent would. One atomic claim still
 # covers the start. An accepted/observed claim bound to the same task is that launch's own
 # continuation; reserved, dispatching, uncertain or unbound claims stay protected
 # (LAUNCH_PENDING via the ordinary path). Automatic/passive policy never reaches this.
-# Returns 0 with the resumed task parsed, 1 when no unique retained task applies.
+# Manual requests may fall through to an ordinary start only after a definite NONE.
 reacquire_retained_task() {
   [ "$COLD_POLICY" = manual ] || return 1
-  launch_claim_path || return 1
+  launch_claim_path || fail LAUNCH_MARKER_FAILED
+  check_legacy_claim
   retained_hint=0
   retained_state=""
   if [ -d "$launch_marker" ]; then
-    retained_state=$(cat "$launch_marker/state" 2>/dev/null) || return 1
+    retained_state=$(settled_claim) || fail LAUNCH_PENDING
     case "$retained_state" in accepted\ *|observed\ *) ;; *) return 1 ;; esac
     retained_hint=${retained_state##*task=}
     valid_uint "$retained_hint" || return 1
     [ "$retained_hint" -gt 0 ] || return 1
   fi
-  recent_record=$(run_bridge recent-task "$PKG" "$retained_hint" 2>/dev/null) || return 1
-  case "$recent_record" in RECENT\ *) ;; *) return 1 ;; esac
+  recent_record=$(run_bridge recent-task "$PKG" "$retained_hint" 2>/dev/null) || fail TASK_OBSERVATION_UNCERTAIN
+  case "$recent_record" in
+    NONE) return 1 ;;
+    RECENT\ *) ;;
+    *) fail TASK_OBSERVATION_UNCERTAIN ;;
+  esac
   recent_task=${recent_record#RECENT }
-  valid_uint "$recent_task" || return 1
-  [ "$recent_task" -gt 0 ] || return 1
-  [ "$retained_hint" = 0 ] || [ "$recent_task" = "$retained_hint" ] || return 1
+  valid_uint "$recent_task" && [ "$recent_task" -gt 0 ] || fail TASK_OBSERVATION_UNCERTAIN
+  [ "$retained_hint" = 0 ] || [ "$recent_task" = "$retained_hint" ] || fail TASK_REPLACED
   [ -n "$retained_state" ] || claim_cold_launch
   PHASE=reacquire
   TASK_ID="$recent_task"
   journal_launch reacquiring
   reacquired=$(run_bridge reacquire-recent "$PKG" "$recent_task" "$1" 2>/dev/null)
-  case "$reacquired" in
-    FOUND\ *) ;;
-    REFUSED*)
-      # The framework refused before any Activity start: restore the prior claim exactly.
+  case "$?:$reacquired" in
+    0:FOUND\ *) ;;
+    5:REFUSED\ *)
+      case "$reacquired" in
+        "REFUSED FOREGROUND_NOT_VERIFIED"|"REFUSED SecurityException"|"REFUSED IllegalArgumentException") ;;
+        "REFUSED start=-"*) valid_uint "${reacquired#REFUSED start=-}" || { journal_launch uncertain; fail REACQUIRE_UNCONFIRMED; } ;;
+        *) journal_launch uncertain; fail REACQUIRE_UNCONFIRMED ;;
+      esac
+      # Restore only the earlier claim. Do not fall through to a second launch.
       if [ -n "$retained_state" ]; then
-        printf '%s\n' "$retained_state" > "$launch_marker/state.$$" && mv "$launch_marker/state.$$" "$launch_marker/state"
+        printf '%s\n' "$retained_state" > "$launch_marker/state.$$" &&
+          mv "$launch_marker/state.$$" "$launch_marker/state" || fail LAUNCH_JOURNAL_FAILED
       else
         clear_launch_claim
         clear_automatic_refusal
       fi
       log_event "retained task reacquire refused package=$PKG task=$recent_task detail=$reacquired"
-      return 1 ;;
+      [ "$reacquired" != "REFUSED FOREGROUND_NOT_VERIFIED" ] || fail FOREGROUND_CHANGED
+      fail REACQUIRE_REFUSED ;;
     *) journal_launch uncertain; fail REACQUIRE_UNCONFIRMED "task=$recent_task" ;;
   esac
   parse_task_record "$reacquired" || { journal_launch uncertain; fail TASK_OBSERVATION_UNCERTAIN; }
@@ -812,6 +854,10 @@ resolve_launch_claim_if_ready() {
   # Cleanup is optional on a proven warm task; metadata refusal must not
   # invalidate an already verified fullscreen/windowed transition.
   launch_claim_path || return 0
+  [ -d "$launch_marker" ] || return 0
+  claim=$(settled_claim) || return 1
+  case "${claim##*task=}" in "$TASK_ID"|unknown) ;; *) return 1 ;; esac
+  claim_task_unique || return 1
   ready_marker="$ROOT_DIR/auto-v1-$ANDROID_USER-$PKG-$current_boot"
   if [ "$PKG" = app.organicmaps.incar ] && [ -d "$ready_marker" ] && command -v pidof >/dev/null 2>&1; then
     ready_source=$(pidof "$PKG" 2>/dev/null)
@@ -826,6 +872,7 @@ resolve_launch_claim_if_ready() {
       fi
     fi
   fi
+  [ "$(settled_claim)" = "$claim" ] || return 1
   clear_launch_claim
 }
 
@@ -846,7 +893,7 @@ require_bootstrap_ready() {
   require_map_activity
   # Every supported package resolves its accepted-launch claim on validated task
   # identity; Organic Maps must additionally have advanced past bootstrap.
-  resolve_launch_claim_if_ready
+  if ! resolve_launch_claim_if_ready && [ "$action" = reconcile-claim ]; then fail LAUNCH_PENDING; fi
 }
 
 observe_window() {
@@ -1088,7 +1135,7 @@ require_startup_home() {
 }
 
 [ "$(id -u 2>/dev/null)" = 0 ] || fail ROOT_REQUIRED
-for required in am dumpsys awk getprop grep tr cut cat head; do
+for required in am dumpsys awk grep tr cut cat head; do
   command -v "$required" >/dev/null 2>&1 || fail "${required}_MISSING"
 done
 
@@ -1097,6 +1144,7 @@ ANDROID_USER="${2:-}"
 valid_uint "$ANDROID_USER" || fail BAD_ANDROID_USER
 case "$action" in
   probe)
+    command -v getprop >/dev/null 2>&1 || fail getprop_MISSING
     native_launch=0
     if native_launch_supported; then native_launch=1; fi
     bridge_query=unknown
@@ -1121,6 +1169,15 @@ case "$action" in
     hint="${4:-0}"
     valid_package "$PKG" || fail BAD_PACKAGE
     valid_uint "$hint" || fail BAD_TASK
+    if [ "$action" = reconcile-claim ]; then
+      launch_claim_path || fail LAUNCH_MARKER_FAILED
+      # No receipt means no claim to settle. The broker owns the earlier
+      # observation, so there is no reason to repeat the Activity dump.
+      if [ ! -e "$launch_marker" ] && [ ! -L "$launch_marker" ]; then
+        emit_protocol OK NO_CLAIM
+        exit 0
+      fi
+    fi
     require_task "$PKG" "$hint" 1
     if [ "$action" = reconcile-claim ]; then require_bootstrap_ready; fi
     emit_protocol OK STATUS
@@ -1173,21 +1230,16 @@ case "$action" in
 
     wanted_task="$TASK_ID"
     restore_home=0
-    if launch_claim_path && [ -r "$launch_marker/state" ] && grep -q ' method=N2 ' "$launch_marker/state"; then
+    if launch_claim_path && n2_claim=$(settled_claim) && [ "${n2_claim#* method=N2 }" != "$n2_claim" ]; then
       METHOD=N2
       TRANSITION=bridge
       # A delayed launch may first become visible in this invocation. Preserve the
       # original admission identity while adopting its unique current-user renderer.
       # Reserved/dispatching or different-task claims never grant HOME restoration.
       if [ "$DISPLAY_ID" = 0 ] && [ "$TASK_COMPONENT" = "$PKG/app.organicmaps.MwmActivity" ]; then
-        if grep -q -E '^(accepted|uncertain|observed) .*method=N2 .*task=unknown$' "$launch_marker/state"; then
-          awk -v task="$wanted_task" '{sub(/task=unknown$/, "task=" task); print}' \
-            "$launch_marker/state" >"$launch_marker/state.$$" || fail LAUNCH_JOURNAL_FAILED
-          mv "$launch_marker/state.$$" "$launch_marker/state" || fail LAUNCH_JOURNAL_FAILED
-        fi
-        if grep -q -E "^(accepted|uncertain|observed) .*method=N2 .*task=$wanted_task$" "$launch_marker/state"; then
-          restore_home=1
-        fi
+        case "${n2_claim##*task=}" in
+          "$wanted_task"|unknown) claim_task_unique && restore_home=1 ;;
+        esac
       fi
     fi
     require_bootstrap_ready
@@ -1288,8 +1340,13 @@ case "$action" in
     [ "$WINDOWING_MODE" = 1 ] || fail HOME_MODE_MISMATCH
     bounded am task focus "$hint" >"$LAUNCH_OUTPUT" 2>&1 || fail FOCUS_FAILED
     require_foreground_task "$hint" NATIVE_NOT_FOREGROUND
-    require_task "$PKG" "$hint" 1
-    verify_state 5 "$expected"
+    # Focus already dispatched. A late miss or mode change must never be
+    # returned as a pre-dispatch miss eligible for a second focus or resize.
+    PHASE=focus-readback
+    read_task_once "$PKG" "$hint" || fail ROOT_TRANSACTION_UNCERTAIN
+    [ "$TASK_ID" = "$hint" ] && [ "$DISPLAY_ID" = 0 ] && [ "$WINDOWING_MODE" = 5 ] &&
+      [ "$TASK_BOUNDS" = "$expected" ] || fail ROOT_TRANSACTION_UNCERTAIN
+    require_map_activity
     TRANSACTION=1
     PHASE=visibility
     observe_window

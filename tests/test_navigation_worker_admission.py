@@ -74,8 +74,15 @@ class MediaEventTrace {static void record(String a,String b,String... c){}}
 class RootShell {
     static class Result {int exitCode;String output;boolean completed;}
     static boolean allow;
-    static int calls;
+    static int calls, reconciles;
+    static boolean refuse;
     static Result runWithin(String c,long d){
+        if (c.contains(" reconcile-claim ")) {
+            if(!c.contains(" TS18_COLD_POLICY=deny ")) throw new AssertionError("claim cleanup took launch authority");
+            reconciles++;
+            Result r=new Result();r.completed=true;
+            r.output=refuse?"FAIL code=BOOTSTRAP_PENDING":"OK code=STATUS";return r;
+        }
         if(!allow || !c.contains(" TS18_HOME_TASK=7 ") || !c.contains(" fullscreen 0 "))
             throw new AssertionError("unexpected shell or lost HOME task");
         calls++;
@@ -95,10 +102,12 @@ class RootTaskSession {
     static final RootTaskSession session=new RootTaskSession();
     static RootTaskSession get(Context c){return session;}
     volatile long current; int accepted;
+    String reply;
     void epoch(long e){current=e;}
     NavigationHelperResult runCurrent(long d,String... fields){throw new AssertionError("lost original epoch");}
     NavigationHelperResult run(long e,long deadline,String... fields){
         if (current!=e) return NavigationHelperResult.failure("STALE_PRESENTATION","");
+        if(reply!=null) return NavigationHelperResult.parse(reply);
         if (fields[0].equals("resume-splash")) {
             if(!Arrays.equals(fields,new String[]{"resume-splash","0",Harness.MAPS,"0","100","1050","650","42",Harness.HOME,"7","4"}))
                 throw new AssertionError(Arrays.toString(fields));
@@ -154,6 +163,31 @@ public class Harness {
         helper.setPresentationEpoch(4);
         if(!helper.run("fullscreen",MAPS,"42").code.equals("STALE_PRESENTATION") || RootShell.calls!=1)
             throw new AssertionError("replayed superseded shell command");
+        if(!helper.beginOperation(15000,4)) throw new AssertionError();
+        helper.setColdLaunchPolicy("automatic",4000);
+        helper.admission=c->{throw new AssertionError("read-only cleanup consumed consent");};
+        var session=RootTaskSession.session;
+        String map=" user=0 package="+MAPS+" task=42 stack=4 component="+MAPS+
+                   "/app.organicmaps.MwmActivity display=0 windowingMode=5 bounds=0,100,1050,650";
+        session.reply="OK code=BACKGROUND_FULLSCREEN"+map.replace("windowingMode=5","windowingMode=1");
+        helper.run("background-fullscreen",MAPS,"42",HOME,"7","0");
+        session.reply="OK code=PARKED"+map;
+        helper.run("park-windowed",MAPS,"42",HOME,"7");
+        session.reply="OK code=STATUS"+map.replace("package="+MAPS,"package=com.other");
+        helper.run("status",MAPS,"42");
+        session.reply="OK code=STATUS"+map;
+        helper.run("status",MAPS,"43");
+        if(RootShell.reconciles!=0)throw new AssertionError("unrelated result touched claims");
+        RootShell.refuse=true;
+        helper.run("status",MAPS,"42");
+        helper.run("status",MAPS,"42");
+        if(RootShell.reconciles!=1)throw new AssertionError("repeated failed claim");
+        RootShell.refuse=false;
+        session.reply="OK code=RESUMED_NATIVE"+map;
+        helper.run("resume-windowed",MAPS,"0","100","1050","650","42",HOME,"7");
+        session.reply="OK code=STATUS"+map;
+        helper.run("status",MAPS,"42");
+        if(RootShell.reconciles!=2)throw new AssertionError("claim lost or repeated after adoption");
     }
 }
 """

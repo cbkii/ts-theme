@@ -64,6 +64,10 @@ final class NavigationHelperResult {
                 source.helpDisplay, source.launchExit, source.packageName, source.component,
                 source.bounds, source.pinnedPackage, raw, source.windowVisible, source.windowDrawn, source.phase);
     }
+    boolean repairableGeometry() {
+        return !success && ("WINDOWING_MODE_MISMATCH".equals(code) || "BOUNDS_MISMATCH".equals(code));
+    }
+
     boolean presentationConfirmed() { return success && windowVisible == 1 && windowDrawn == 1; }
     boolean fullscreenGeometryConfirmed() {
         if (!success || displayId != 0 || windowingMode != 1 || !"fullscreen".equals(geometry)) return false;

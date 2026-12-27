@@ -24,6 +24,10 @@ def write_state(value):
 cmd = Path(sys.argv[0]).name
 a = sys.argv[1:]
 if cmd == 'id': print(0)
+elif cmd == 'getprop':
+    s['prop_reads'] = s.get('prop_reads', 0) + 1
+    write_state(s)
+    print('value')
 elif cmd == 'dumpsys':
     if a[0] == 'input':
         if s.get('missing_input'): sys.exit(0)
@@ -73,6 +77,11 @@ elif cmd == 'dumpsys':
         if task == 42 and 'history_top' in s:
             print('      * Hist #1: ActivityRecord{fake u0 %s t42}' % s['history_top'])
         print('      * Hist #0: ActivityRecord{fake u0 %s t%s}' % (component, task))
+    if s.get('second_maps'):
+        print('  Stack #9: type=standard mode=fullscreen')
+        print('    Task id #43')
+        print('    * TaskRecord{fake #43 A=app.organicmaps.incar U=0 StackId=9 sz=1}')
+        print('      * Hist #0: ActivityRecord{fake u0 app.organicmaps.incar/app.organicmaps.MwmActivity t43}')
     if s.get('second_home'):
         print('  Stack #6: type=home mode=fullscreen')
         print('    Task id #8')
@@ -93,6 +102,7 @@ elif cmd == 'app_process':
     if s.get('ambiguous') and a[3] == '0':
         print('UNKNOWN IllegalStateException TASK_AMBIGUOUS'); sys.exit(1)
     if a[0] == 'recent-task':
+        if 'recent_reply' in s: print(s['recent_reply']); sys.exit(s.get('recent_rc', 0))
         if s.get('nav_alive', True): print('FOUND 42 4 0 %s %s unknown unknown' % (s['mode'], ','.join(map(str,s['bounds'])))); sys.exit(0)
         retained = s.get('retained_recent', 0)
         if retained and a[3] in ('0', str(retained)): print('RECENT %s' % retained)
@@ -100,7 +110,8 @@ elif cmd == 'app_process':
         sys.exit(0)
     if a[0] == 'reacquire-recent':
         s['commands'].append(['bridge', *a])
-        if s.get('reacquire_refused'): write_state(s); print('REFUSED start=-91'); sys.exit(5)
+        if s.get('reacquire_refused'):
+            write_state(s); print(s.get('refusal', 'REFUSED start=-91')); sys.exit(5)
         assert a[3] == str(s.get('retained_recent')), a
         s.update(nav_alive=True, mode=int(a[4]), bounds=[0,0,1280,720], focus=42,
                  nav_component=s.get('reacquired_component', 'app.organicmaps.MwmActivity'))
@@ -160,6 +171,8 @@ elif cmd == 'am':
         s['mode'] = int(a[a.index('--windowingMode')+1]) if '--windowingMode' in a else 1; s['focus'] = 7 if s.get('delayed_task') else 42
     elif a[:2] == ['task', 'focus']:
         s['focus'] = int(a[2])
+        if s.get('lost_on_focus'): s['nav_alive'] = False
+        if s.get('resized_on_focus'): s['bounds'] = [0,0,1280,720]
         if s.get('transition_component_on_home_focus') and s['focus'] == 7:
             s['nav_component'] = 'app.organicmaps.incar/app.organicmaps.MwmActivity'
     elif a[:2] == ['task', 'resize']:
@@ -454,7 +467,7 @@ class NavigationLifecycleTest(unittest.TestCase):
         self.assertEqual([], state['commands'])
 
     def test_broker_observed_map_uses_the_shared_shell_claim_completion(self):
-        result, state = self.run_helper(['reconcile-claim', '0', 'app.organicmaps.incar', '42'], seed_claim=True)
+        result, state = self.run_helper(['reconcile-claim', '0', 'app.organicmaps.incar', '42'], seed_claim=self.RUN2_CLAIM)
         self.assertEqual(0, result.returncode, result.stdout)
         self.assertEqual(0, state['claims_remaining'])
         self.assertEqual([], state['commands'])
@@ -533,9 +546,54 @@ class NavigationLifecycleTest(unittest.TestCase):
 
     def test_framework_refusal_restores_the_original_claim_exactly(self):
         result, state = self.run2(seed_claim=self.RUN2_CLAIM, reacquire_refused=True)
-        self.assertIn('LAUNCH_PENDING', result.stdout)
+        self.assertIn('REACQUIRE_REFUSED', result.stdout)
         self.assertEqual(0, state['start_dispatches'])
         self.assertEqual([self.RUN2_CLAIM], state['claim_states'])
+
+    def test_manual_retained_refusal_cannot_fall_through_to_a_new_task(self):
+        result, state = self.run2(reacquire_refused=True)
+        self.assertEqual(0, state['start_dispatches'], result.stdout)
+        self.assertIn('REACQUIRE_REFUSED', result.stdout)
+        self.assertEqual(0, state['claims_remaining'])
+        result, state = self.run_helper(['present-native', '0', 'app.organicmaps.incar',
+            'app.organicmaps.incar/app.organicmaps.SplashActivity', '0', '141', '1131', '702', '0', '1'],
+            nav_alive=False, process_only=True, empty_recents=True, retained_recent=42,
+            bridge_available=True, focus=7, method='N2', transition='bridge',
+            reacquire_refused=True, refusal='REFUSED FOREGROUND_NOT_VERIFIED')
+        self.assertIn('FOREGROUND_CHANGED', result.stdout)
+        self.assertEqual(0, state['start_dispatches'])
+        self.assertEqual(0, state['claims_remaining'])
+
+    def test_inconsistent_recents_never_authorize_a_cold_start(self):
+        for reply, rc in (('FOUND 42 4 0 1 0,0,1280,720 unknown unknown', 0),
+                          ('NONE', 1), ('UNKNOWN', 1), ('RECENT x', 0)):
+            with self.subTest(reply=reply):
+                result, state = self.run2(recent_reply=reply, recent_rc=rc)
+                self.assertEqual(0, state['start_dispatches'], result.stdout)
+                self.assertNotEqual(0, result.returncode)
+                self.assertEqual(0, state['claims_remaining'])
+
+    def test_claim_reconciliation_requires_stable_unique_renderer(self):
+        for phase in ('reserved', 'dispatching', 'reacquiring', 'other', 'malformed', 'empty', 'competing'):
+            claim = self.RUN2_CLAIM
+            if phase == 'other': claim = claim.replace('task=42', 'task=41')
+            elif phase == 'malformed': claim = 'observed method=N2 bad task=42'
+            elif phase == 'empty': claim = True
+            elif phase != 'competing': claim = claim.replace('observed', phase)
+            with self.subTest(phase=phase):
+                result, state = self.run_helper(['reconcile-claim', '0', 'app.organicmaps.incar', '42'],
+                                                seed_claim=claim, second_maps=phase == 'competing')
+                self.assertEqual(1, state['claims_remaining'], result.stdout)
+                self.assertEqual([] if claim is True else [claim], state['claim_states'])
+                self.assertEqual([], state['commands'])
+
+    def test_vendor_probe_is_explicit_only(self):
+        for action, pkg in [('status', 'app.organicmaps.incar'), ('reconcile-claim', 'app.organicmaps.incar'),
+                            ('status', '?'), ('probe', 'app.organicmaps.incar')]:
+            with self.subTest(action=action, pkg=pkg):
+                result, state = self.run_helper([action, '0', pkg, '42'])
+                self.assertEqual(8 if action == 'probe' else 0, state.get('prop_reads', 0))
+                self.assertEqual(action == 'probe', 'forcepip=value' in result.stdout)
 
     def test_home_task_identity_survives_a_second_launcher_record(self):
         for focus in (7, 42):
@@ -919,6 +977,16 @@ class NavigationLifecycleTest(unittest.TestCase):
         self.assertIn('task=42', result.stdout)
         self.assertIn('windowingMode=5', result.stdout)
         self.assertIn('launched=0', result.stdout)
+
+    def test_post_focus_miss_or_resize_does_not_report_a_pre_dispatch_miss(self):
+        for lost in ('lost_on_focus', 'resized_on_focus'):
+            with self.subTest(lost=lost):
+                result, state = self.run_helper(['resume-windowed', '0', 'app.organicmaps.incar',
+                    '0', '141', '1131', '702', '42', 'com.cbkii.ts18launcher', '7'], focus=7,
+                    bridge_available=True, **{lost: True})
+                self.assertEqual([['task', 'focus', '42']], state['commands'])
+                self.assertIn('FAIL code=ROOT_TRANSACTION_UNCERTAIN', result.stdout)
+                self.assertEqual(0, state['start_dispatches'])
 
     def test_existing_freeform_task_is_focused_without_relaunch(self):
         result, state = self.run_helper(['present-native', '0', 'app.organicmaps.incar',
