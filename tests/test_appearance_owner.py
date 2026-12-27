@@ -160,6 +160,11 @@ class AppearanceOwnerTest(unittest.TestCase):
                 static String appearanceMode(Context c){reads++;return mode;}
                 static int appearanceDayStartMinutes(Context c){return -1;}
                 static int appearanceNightStartMinutes(Context c){return -1;} }''',
+            'com/cbkii/ts18launcher/UiPersonalizationPrefs.java': '''package com.cbkii.ts18launcher;
+                class UiPersonalizationPrefs {
+                static final String KEY_ACCENT_HUE="ui.accent.hue";
+                static String hue="orange";
+                static String accentHue(android.content.Context c){return hue;} }''',
             'com/cbkii/ts18launcher/Harness.java': '''package com.cbkii.ts18launcher;
                 import android.content.*; import android.os.*; import java.util.*;
                 public class Harness {static void check(boolean b){if(!b)throw new AssertionError();}
@@ -177,6 +182,18 @@ class AppearanceOwnerTest(unittest.TestCase):
                 Context c=new Context(); List<String> a=new ArrayList<>(),b=new ArrayList<>();
                 var first=new AppearanceController(c,a::add); var second=new AppearanceController(c,b::add);
                 first.start(); first.start(); second.start(); check(c.registrations==1); check(Handler.tasks.isEmpty());
+                check(a.isEmpty() && b.isEmpty());
+                UiPersonalizationPrefs.hue="green";
+                for (int i=0;i<2;i++)LauncherPrefs.prefs.listener.onSharedPreferenceChanged(
+                        LauncherPrefs.prefs,UiPersonalizationPrefs.KEY_ACCENT_HUE);
+                check(Handler.tasks.size()==1); Handler.runNext();
+                check(a.equals(List.of("day"))&&b.equals(a));
+                first.stop();UiPersonalizationPrefs.hue="blue";
+                LauncherPrefs.prefs.listener.onSharedPreferenceChanged(LauncherPrefs.prefs,"ui.accent.hue");
+                Handler.runNext();check(a.size()==1&&b.size()==2);
+                first.start();check(a.size()==2&&b.size()==2);
+                LauncherPrefs.prefs.listener.onSharedPreferenceChanged(LauncherPrefs.prefs,"ui.accent.hue");
+                Handler.runNext(); check(a.size()==2&&b.size()==2);
                 int reads=LauncherPrefs.reads;
                 for(int i=0;i<100;i++)AppearanceController.resolvedMode(c); check(reads==LauncherPrefs.reads);
                 LauncherPrefs.mode="night"; LauncherPrefs.prefs.listener.onSharedPreferenceChanged(LauncherPrefs.prefs,"ui.appearance.mode");

@@ -277,22 +277,24 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         AutomotiveUi.styleRailButton(this, appsButton, true);
         AutomotiveUi.styleRailButton(this, navigationButton, true);
         for (ImageButton button : quickButtons) AutomotiveUi.styleRailButton(this, button, false);
-        applyRailConfiguration();
+        if (homeStarted) applyRailConfiguration();
         if (nativeNavigationPanel != null) nativeNavigationPanel.applyAppearance(this);
         if (appDrawerPanel != null) appDrawerPanel.applyAppearance();
     }
 
     private final java.util.function.Consumer<java.util.List<AppCatalog.Entry>> catalogChanged = entries -> {
-        if (root != null) applyRailConfiguration();
+        if (homeStarted && root != null) applyRailConfiguration();
     };
 
     @Override protected void onStart() {
         super.onStart();
-        homeStarted = true;
+        // Subscribe and refresh appearance before the first bind. Either can
+        // synchronously deliver a cached snapshot during this onStart.
         AppCatalog.get(this).subscribe(catalogChanged);
         reconcileMediaConfiguration();
         mediaSelection.restorePreference(LauncherPrefs.lastSource(this));
         appearanceController.start();
+        homeStarted = true;
         processSnapshotAuthoritative = false;
         genericSnapshot = emptyMediaSnapshot(); radioSnapshot = emptyMediaSnapshot();
         ProcessMediaSessionMonitor.addObserver(this, this);
@@ -428,8 +430,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         rail.setOrientation(LinearLayout.VERTICAL);
         rail.setGravity(Gravity.CENTER_HORIZONTAL);
         rail.setBackgroundColor(AutomotiveUi.color(this, R.color.ui_black));
-        appsButton = railButton(R.drawable.ic_apps, "Apps");
-        AutomotiveUi.styleRailButton(this, appsButton, true);
+        appsButton = railButton(R.drawable.ic_apps, "Apps", true);
         appsButton.setOnClickListener(v -> toggleAppDrawer());
         appsButton.setOnLongClickListener(v -> {
             StartupReadinessCoordinator.get(this).noteExternalNavigation("settings");
@@ -447,7 +448,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         for (int i = 0; i < MAX_QUICK_SLOTS; i++) {
             final int index = i;
             String role = LauncherPrefs.quickRole(this, i);
-            ImageButton button = railButton(RoleIconCatalog.icon(role), RoleIconCatalog.label(role));
+            ImageButton button = railButton(RoleIconCatalog.icon(role), RoleIconCatalog.label(role), false);
             button.setOnClickListener(v -> openQuick(index));
             button.setOnLongClickListener(v -> { openPicker(LauncherPrefs.QUICK_KEYS[index]); return true; });
             quickButtons[i] = button;
@@ -460,19 +461,18 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
                     LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         }
 
-        navigationButton = railButton(R.drawable.ic_navigation_filled, "Navigation");
-        AutomotiveUi.styleRailButton(this, navigationButton, true);
+        navigationButton = railButton(R.drawable.ic_navigation_filled, "Navigation", true);
         navigationButton.setOnClickListener(v -> openNavigation(null));
         rail.addView(navigationButton, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ts18Geometry.RAIL_ENDPOINT_HEIGHT));
         root.addView(rail);
     }
 
-    private ImageButton railButton(int icon, String description) {
+    private ImageButton railButton(int icon, String description, boolean endpoint) {
         ImageButton button = new ImageButton(this);
         button.setImageResource(icon);
         button.setContentDescription(description);
-        AutomotiveUi.styleRailButton(this, button, false);
+        AutomotiveUi.styleRailButton(this, button, endpoint);
         return button;
     }
 
@@ -486,12 +486,10 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
             quickCells[i].setVisibility(visible ? View.VISIBLE : View.GONE);
             if (visible) {
                 ShortcutSlot.bind(this, quickButtons[i], LauncherPrefs.QUICK_KEYS[i]);
-                AutomotiveUi.styleRailButton(this, quickButtons[i], false);
                 focus.add(quickButtons[i]);
             }
         }
         focus.add(navigationButton);
-        AutomotiveUi.styleRailButton(this, navigationButton, true);
         AutomotiveUi.linkVertical(focus);
         scheduleGeometry();
     }

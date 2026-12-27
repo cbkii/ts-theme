@@ -56,7 +56,7 @@ final class AppDrawerPanel extends android.widget.FrameLayout {
         super(activity);
         this.activity = activity;
         this.onDismiss = onDismiss;
-        setBackgroundColor(0xF7050505);
+        setBackgroundColor(AutomotiveUi.color(activity, R.color.ui_black));
 
         int gap = AutomotiveUi.dimen(activity, R.dimen.driver_gap);
         int target = AutomotiveUi.dimen(activity, R.dimen.driver_target_min);
@@ -344,8 +344,8 @@ final class AppDrawerPanel extends android.widget.FrameLayout {
                 android.net.Uri.parse("package:" + entry.packageName));
         try {
             activity.startActivity(intent);
+            // This drawer remains the return target, including its search and scroll position.
             dismissKeyboard();
-            setVisibility(View.GONE);
         } catch (RuntimeException ignored) {
             Toast.makeText(activity, "App info unavailable", Toast.LENGTH_SHORT).show();
         }

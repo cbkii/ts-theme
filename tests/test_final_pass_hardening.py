@@ -74,7 +74,18 @@ class FinalPassHardeningTest(unittest.TestCase):
         self.assertLess(quick.index("iconButton("), quick.index("ShortcutSlot.bind"))
         self.assertIn("R.color.ui_text_secondary", quick)
         self.assertIn("searchIcon.setColorFilter", appearance)
-        self.assertIn("styleRailButton(this, quickButtons[i], false)", LAUNCHER)
+        # Slot binding owns the final tint and the async icon's identity.
+        rail = LAUNCHER.split("private void applyRailConfiguration()", 1)[1].split("private void buildRadioPanel", 1)[0]
+        self.assertIn("ShortcutSlot.bind(this, quickButtons[i]", rail)
+        self.assertNotIn("styleRailButton", rail.split("ShortcutSlot.bind", 1)[1])
+
+    def test_first_day_draw_and_app_info_return_retain_the_drawer(self):
+        init = DRAWER.split("AppDrawerPanel(Activity", 1)[1].split("boolean isOpen()", 1)[0]
+        self.assertIn("setBackgroundColor(AutomotiveUi.color(activity, R.color.ui_black))", init)
+        info = DRAWER.split("private void openAppInfo", 1)[1].split("private void launch", 1)[0]
+        self.assertIn("activity.startActivity(intent)", info)
+        self.assertNotIn("setVisibility", info)
+        self.assertNotIn("finish()", info)
 
     def test_drawer_grid_long_press_opens_android_app_info(self):
         self.assertIn("grid.setOnItemLongClickListener", DRAWER)

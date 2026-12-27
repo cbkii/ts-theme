@@ -1,0 +1,96 @@
+package com.cbkii.ts18launcher;
+
+import static org.junit.Assert.*;
+import static org.robolectric.util.ReflectionHelpers.getField;
+import static org.robolectric.util.ReflectionHelpers.setField;
+
+import android.app.Application;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.drawable.ColorDrawable;
+import android.provider.Settings;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.GridView;
+import android.widget.ImageView;
+
+import java.util.Collections;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.LooperMode;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowActivity;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 29, application = Application.class)
+@LooperMode(LooperMode.Mode.PAUSED)
+public class DrawerAppearanceTest {
+    private static final String TARGET = "com.example.player/.MusicAlias";
+
+    @Test public void dayDrawerSurvivesAppInfoWithoutReopeningOrLosingItsQuery() {
+        Context app = RuntimeEnvironment.getApplication();
+        LauncherPrefs.setAppearanceMode(app, LauncherPrefs.APPEARANCE_DAY);
+        AppCatalog.Entry entry = new AppCatalog.Entry(
+                "com.example.player", "com.example.player.MusicAlias", "Music player", TARGET);
+        setField(AppCatalog.get(app), "snapshot", Collections.singletonList(entry));
+        try (ActivityController<AppDrawerActivity> controller =
+                     Robolectric.buildActivity(AppDrawerActivity.class).setup()) {
+            AppDrawerActivity activity = controller.get();
+            AppDrawerPanel panel = getField(activity, "fullPage");
+            assertEquals(activity.getColor(R.color.ui_high_black),
+                    ((ColorDrawable) panel.getBackground()).getColor());
+            EditText search = getField(panel, "search");
+            GridView grid = getField(panel, "grid");
+            search.setText("player");
+            assertEquals(1, grid.getAdapter().getCount());
+            assertTrue(grid.getOnItemLongClickListener().onItemLongClick(grid, null, 0, 0));
+            ShadowActivity shadow = Shadow.extract(activity);
+            Intent opened = shadow.getNextStartedActivity();
+            assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, opened.getAction());
+            assertEquals("package:com.example.player", opened.getDataString());
+            controller.pause().stop().restart().start().resume();
+            assertFalse(activity.isFinishing());
+            assertTrue(panel.isOpen());
+            assertEquals("player", search.getText().toString());
+            assertSame(entry, grid.getAdapter().getItem(0));
+        }
+    }
+
+    @Test public void autoPreviewsKeepTheChosenComponentAndItsOriginalColours() {
+        try (ActivityController<SettingsActivity> controller =
+                     Robolectric.buildActivity(SettingsActivity.class).create()) {
+            SettingsActivity activity = controller.get();
+            LauncherPrefs.setPackage(activity, LauncherPrefs.QUICK_KEYS[0], TARGET);
+            ShortcutEditorView editor = new ShortcutEditorView(activity, false, 0, () -> {});
+            assertEquals(2, boundPreviews(editor));
+            UiPersonalizationPrefs.setQuickIcon(activity, 0, SlotIconCatalog.VALUES[1]);
+            ShortcutEditorView custom = new ShortcutEditorView(activity, false, 0, () -> {});
+            assertEquals(1, boundPreviews(custom));
+            assertEquals(TARGET, LauncherPrefs.packageFor(activity, LauncherPrefs.QUICK_KEYS[0]));
+        }
+    }
+
+    private static int boundPreviews(View view) {
+        if (view instanceof ImageView && view.getTag(R.id.catalog_icon_target) instanceof String) {
+            ImageView image = (ImageView) view;
+            String key = (String) view.getTag(R.id.catalog_icon_target);
+            assertTrue(key.contains(":" + TARGET + ":"));
+            assertNull(image.getColorFilter());
+            assertNull(image.getImageTintList());
+            return 1;
+        }
+        int count = 0;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); ++i) count += boundPreviews(group.getChildAt(i));
+        }
+        return count;
+    }
+}

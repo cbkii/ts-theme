@@ -13,7 +13,7 @@ import android.widget.TextView;
 /** Compact colour-circle selector for the semantic accent role. */
 @SuppressLint("ViewConstructor")
 final class AccentPaletteRow extends LinearLayout {
-    AccentPaletteRow(Context context, Runnable onChanged) {
+    AccentPaletteRow(Context context) {
         super(context);
         setGravity(Gravity.CENTER_VERTICAL);
         setBackground(AutomotiveUi.cardBackground(context));
@@ -51,7 +51,6 @@ final class AccentPaletteRow extends LinearLayout {
             touch.addView(swatch, new FrameLayout.LayoutParams(dot, dot, Gravity.CENTER));
             touch.setOnClickListener(v -> {
                 UiPersonalizationPrefs.setAccentHue(context, value);
-                if (onChanged != null) onChanged.run();
             });
             AutomotiveUi.attachFeedback(touch);
             strip.addView(touch, new LinearLayout.LayoutParams(target, ViewGroup.LayoutParams.MATCH_PARENT));

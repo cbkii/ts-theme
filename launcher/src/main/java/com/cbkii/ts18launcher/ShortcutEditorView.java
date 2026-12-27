@@ -4,8 +4,6 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.graphics.drawable.Drawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -20,9 +18,14 @@ import android.widget.TextView;
 @SuppressLint("ViewConstructor")
 final class ShortcutEditorView extends LinearLayout {
     private static final class PreviewIcon {
-        final Drawable drawable;
+        final int resource;
+        final String target;
         final boolean tint;
-        PreviewIcon(Drawable drawable, boolean tint) { this.drawable = drawable; this.tint = tint; }
+        PreviewIcon(int resource, String target) {
+            this.resource = resource;
+            this.target = target;
+            tint = target.isEmpty();
+        }
     }
 
     private final Activity activity;
@@ -58,9 +61,10 @@ final class ShortcutEditorView extends LinearLayout {
         LinearLayout columns = new LinearLayout(activity);
         columns.setOrientation(HORIZONTAL);
         columns.setGravity(Gravity.CENTER_VERTICAL);
-        View app = editorCell("App", targetLabel(packageKey, role), targetPreview(packageKey, role), v -> chooseTarget());
+        PreviewIcon target = targetPreview(packageKey, role);
+        View app = editorCell("App", targetLabel(packageKey, role), target, v -> chooseTarget());
         PreviewIcon appearancePreview = SlotIconCatalog.AUTO.equals(appearance)
-                ? targetPreview(packageKey, role) : resourcePreview(SlotIconCatalog.icon(appearance));
+                ? target : resourcePreview(SlotIconCatalog.icon(appearance));
         View icon = editorCell("Icon", SlotIconCatalog.label(appearance), appearancePreview, v -> chooseIcon());
 
         LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
@@ -80,7 +84,7 @@ final class ShortcutEditorView extends LinearLayout {
         cell.setBackground(AutomotiveUi.interactiveBackground(activity, false));
 
         ImageView icon = new ImageView(activity);
-        icon.setImageDrawable(preview.drawable);
+        bindPreview(icon, preview);
         if (preview.tint) icon.setColorFilter(AutomotiveUi.color(activity, R.color.ui_icon));
         else icon.clearColorFilter();
         int pad = AutomotiveUi.dimen(activity, preview.tint ? R.dimen.driver_gap : R.dimen.ui_card_inset);
@@ -104,18 +108,17 @@ final class ShortcutEditorView extends LinearLayout {
     }
 
     private PreviewIcon targetPreview(String packageKey, String role) {
-        String pkg = LauncherPrefs.packageFor(activity, packageKey);
-        if (!pkg.isEmpty()) {
-            try { return new PreviewIcon(activity.getPackageManager().getApplicationIcon(AppResolver.packagePart(pkg)), false); }
-            catch (PackageManager.NameNotFoundException ignored) { /* Use semantic fallback below. */ }
-        }
-        return resourcePreview(RoleIconCatalog.icon(role));
+        return new PreviewIcon(RoleIconCatalog.icon(role), LauncherPrefs.packageFor(activity, packageKey));
     }
 
     private PreviewIcon resourcePreview(int resource) {
-        Drawable drawable = activity.getDrawable(resource);
-        if (drawable == null) drawable = activity.getDrawable(R.drawable.ic_shortcut);
-        return new PreviewIcon(drawable, true);
+        return new PreviewIcon(resource, "");
+    }
+
+    private void bindPreview(ImageView image, PreviewIcon preview) {
+        if (preview.tint) image.setImageResource(preview.resource);
+        else AppCatalog.get(activity).bindIcon(image, preview.target,
+                AutomotiveUi.dimen(activity, R.dimen.ui_drawer_icon));
     }
 
     private String targetLabel(String packageKey, String role) {
@@ -167,7 +170,7 @@ final class ShortcutEditorView extends LinearLayout {
             ImageButton tile = new ImageButton(activity);
             PreviewIcon preview = SlotIconCatalog.AUTO.equals(value)
                     ? targetPreview(packageKey(), role()) : resourcePreview(SlotIconCatalog.icon(value));
-            tile.setImageDrawable(preview.drawable);
+            bindPreview(tile, preview);
             tile.setTag(preview.tint);
             if (preview.tint) tile.setColorFilter(AutomotiveUi.accentForeground(activity));
             tile.setContentDescription(SlotIconCatalog.label(value));

@@ -83,8 +83,8 @@ public final class SettingsActivity extends Activity {
         contentParams.leftMargin = gap;
         root.addView(contentScroll, contentParams);
 
+        // The first onResume renders this category, just like a return from an app picker.
         Ts18SafeArea.setContent(this, root);
-        render();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -402,7 +402,7 @@ public final class SettingsActivity extends Activity {
     }
 
     private void addAccentPaletteRow() {
-        AccentPaletteRow row = new AccentPaletteRow(this, this::recreate);
+        AccentPaletteRow row = new AccentPaletteRow(this);
         addRow(row);
     }
 

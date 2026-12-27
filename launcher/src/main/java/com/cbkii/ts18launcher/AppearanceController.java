@@ -20,12 +20,13 @@ final class AppearanceController {
     private static Engine engine;
     private final Engine owner;
     private final Callback callback;
-    private String deliveredMode;
+    private String deliveredMode, deliveredHue;
 
     AppearanceController(Context context, Callback callback) {
         owner = engine(context);
         this.callback = callback;
         deliveredMode = resolvedMode(context);
+        deliveredHue = UiPersonalizationPrefs.accentHue(context);
     }
 
     private static Engine engine(Context context) {
@@ -49,9 +50,10 @@ final class AppearanceController {
                 LauncherPrefs.appearanceDayStartMinutes(context), LauncherPrefs.appearanceNightStartMinutes(context));
     }
 
-    private void deliver(String mode) {
-        if (mode.equals(deliveredMode)) return;
+    private void deliver(String mode, String hue) {
+        if (mode.equals(deliveredMode) && hue.equals(deliveredHue)) return;
         deliveredMode = mode;
+        deliveredHue = hue;
         if (callback != null) callback.onAppearanceChanged(mode);
     }
 
@@ -62,7 +64,8 @@ final class AppearanceController {
         String mode;
         final Runnable tick = this::refresh;
         final SharedPreferences.OnSharedPreferenceChangeListener preferences = (prefs, key) -> {
-            if (key != null && !key.startsWith("ui.appearance.")) return;
+            if (key != null && !key.startsWith("ui.appearance.")
+                    && !UiPersonalizationPrefs.KEY_ACCENT_HUE.equals(key)) return;
             // Imports may notify off-main. Coalesce them and read the complete preference transaction.
             handler.removeCallbacks(tick);
             handler.post(tick);
@@ -85,7 +88,6 @@ final class AppearanceController {
                 context.registerReceiver(time, filter);
             }
             refresh();
-            observer.deliver(mode);
         }
 
         void remove(AppearanceController observer) {
@@ -99,7 +101,8 @@ final class AppearanceController {
             handler.removeCallbacks(tick);
             if (observers.isEmpty()) return;
             mode = resolve(context);
-            for (AppearanceController observer : new ArrayList<>(observers)) observer.deliver(mode);
+            String hue = UiPersonalizationPrefs.accentHue(context);
+            for (AppearanceController observer : new ArrayList<>(observers)) observer.deliver(mode, hue);
             if (LauncherPrefs.APPEARANCE_AUTO.equals(LauncherPrefs.appearanceMode(context)))
                 handler.postDelayed(tick, 60_000L - System.currentTimeMillis() % 60_000L);
         }
