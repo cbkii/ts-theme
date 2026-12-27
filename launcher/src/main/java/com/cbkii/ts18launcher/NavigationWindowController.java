@@ -93,6 +93,7 @@ final class NavigationWindowController {
     private boolean startupDiscoveryPerformed;
     private boolean startupConsentObserved;
     private int pendingHomeReturn;
+    private long pendingHomeReturnUntil;
     private NavigationHelperResult pendingPeerResult;
     private Runnable peerCheck;
     private NavigationWindowBounds pendingPeerBounds;
@@ -105,6 +106,7 @@ final class NavigationWindowController {
     private boolean lastTaskFullscreen;
 
     private void desire(Presentation presentation) {
+        pendingHomeReturn = 0;
         desiredPresentation = presentation;
         cancelPeerWait();
         clearPeerMutation();
@@ -154,6 +156,9 @@ final class NavigationWindowController {
             panel.showStarting("Maps", "Map start paused · Tap to resume");
         desire(Presentation.BACKGROUND_FULLSCREEN);
         cancelRecovery();
+        // Input supersedes the compact request. An admitted worker still owns
+        // its result, but no later operation may reuse this manual launch budget.
+        if (!fullscreenGoal && pendingExplicitRequest != 0) clearExplicitAdmission();
         if (activeOperationId == 0) {
             // A renderer wait has no remaining task mutation to own the foreground lane.
             normalBootstrapInFlight = false;
@@ -355,6 +360,9 @@ final class NavigationWindowController {
                 NavigationWindowBounds target = pendingPeerBounds;
                 cancelPeerWait();
                 markWindowed(verified, activePackage, target);
+                // A new Activity supplied the fresh frame for this exact task and resize.
+                // The previous host disappearing cannot revoke the new observation.
+                if (state == State.WINDOWED && target.equals(appliedBounds)) return;
             }
             reportStartupReadiness("renderer-or-task-evidence-lost");
             if (state == State.WINDOWED && lostRenderer) {
@@ -466,7 +474,7 @@ final class NavigationWindowController {
         // Nothing outstanding needs Maps' evidence while HOME is hidden; its own notifications
         // still arrive. onHomeVisible's watch() resumes polling (TS18 capture: ~25 reads while
         // another app was in front).
-        if (!normalBootstrapInFlight && activeOperationId == 0 && pendingPeerResult == null)
+        if (!normalBootstrapInFlight && pendingPeerResult == null)
             compactStartup.suspendPolling();
         if (overlayGate.isPending()) MediaEventTrace.record("external-launch", "cancelled-home-stopped");
         if (!normalBootstrapInFlight) cancelRecovery();
@@ -511,7 +519,7 @@ final class NavigationWindowController {
             drainPendingWork();
             return;
         }
-        int operation = beginOperation(true);
+        int operation = beginOperation(SystemClock.elapsedRealtime() + TASK_MAINTENANCE_MS);
         if (operation == 0) { pendingDeparture = true; return; }
         backend.backgroundFullscreen(pkg, task, activity.getPackageName(), activity.getTaskId(),
                 externalOnly, result -> {
@@ -1072,7 +1080,7 @@ final class NavigationWindowController {
         if (state == State.DESTROYED) return; if (activeOperationId != 0) { pendingSuspendReason = reason; return; }
         if (!hasManagedNativeTask()) { state = State.SUSPENDED; Log.i(TAG, "suspend " + reason + " without managed task"); overlayGate.onSettled(); return; }
         ensureNativeBackend(); if (backend == null) return; final String pkg = activePackage; final int task = activeTaskId;
-        int operation = beginOperation(true);
+        int operation = beginOperation(SystemClock.elapsedRealtime() + TASK_MAINTENANCE_MS);
         if (operation == 0) return;
         state = State.SUSPENDING;
         backend.suspend(pkg, task, activity.getPackageName(), activity.getTaskId(), result -> {
@@ -1234,17 +1242,18 @@ final class NavigationWindowController {
         updateColdPolicy();
     }
 
-    private int beginOperation() { return beginOperation(false); }
+    private int beginOperation() { return beginOperation(0L); }
 
-    // Drawer parking and background departure target a known task. They can happen
-    // minutes after startup yielded. Neither spends nor renews cold launch consent.
-    private int beginOperation(boolean taskMaintenance) {
+    // Parking, departure and BACK target existing tasks. They can happen minutes
+    // after startup yielded. None spends or renews cold launch consent.
+    private int beginOperation(long maintenanceUntil) {
         if (activeOperationId != 0 || state == State.DESTROYED) { pendingReconcile = true; return 0; }
         long now = SystemClock.elapsedRealtime();
-        long deadline = taskMaintenance ? now + TASK_MAINTENANCE_MS : recovery.deadline(now);
-        if (pendingExplicitRequest != 0) deadline = Math.min(deadline, explicitRequestDeadline);
+        long deadline = maintenanceUntil > 0L ? maintenanceUntil : recovery.deadline(now);
+        if (maintenanceUntil == 0L && pendingExplicitRequest != 0)
+            deadline = Math.min(deadline, explicitRequestDeadline);
         if (now >= deadline) { latchFailure(selectedPackage(), configuredMode, "ACTION_TIMEOUT"); return 0; }
-        taskMaintenanceDeadline = taskMaintenance ? deadline : 0L;
+        taskMaintenanceDeadline = maintenanceUntil;
         activeOperationId = ++nextTransactionId;
         operationPresentationEpoch = presentationEpoch;
         final int operation = activeOperationId;
@@ -1306,6 +1315,7 @@ final class NavigationWindowController {
         return true;
     }
     private void cancelActiveOperation() {
+        pendingHomeReturn = 0;
         manualOperationId = 0;
         yieldedOperationId = 0;
         normalBootstrapInFlight = false;
@@ -1316,7 +1326,15 @@ final class NavigationWindowController {
     }
     private void drainPendingWork() {
         if (state == State.DESTROYED || activeOperationId != 0) return;
-        if (pendingHomeReturn > 0) { int task = pendingHomeReturn; pendingHomeReturn = 0; returnHomeFromMaps(task); return; }
+        if (pendingHomeReturn > 0) {
+            int task = pendingHomeReturn;
+            pendingHomeReturn = 0;
+            if (SystemClock.elapsedRealtime() < pendingHomeReturnUntil
+                    && NavigationProvider.ORGANIC_MAPS_INCAR.equals(selectedPackage())) {
+                dispatchHomeReturn(task, pendingHomeReturnUntil);
+                return;
+            }
+        }
         if (retryRequested) { retryRequested = false; continueRetry(true); return; }
         if (fullscreenRequested) { fullscreenRequested = false; continueFullscreen(); return; }
         if (pendingDeparture) { restoreBackgroundFullscreen(); return; }
@@ -1330,9 +1348,23 @@ final class NavigationWindowController {
         // was hidden. The root owner verifies the offered live task; our cache is not proof.
         desire(Presentation.COMPACT_HOME);
         fullscreenGoal = false; fullscreenRequested = false; pendingDeparture = false;
-        if (activeOperationId != 0) { pendingHomeReturn = task; return; }
+        retryRequested = false;
+        clearExplicitAdmission();
+        // Start a fresh maintenance budget at authenticated receipt, even if
+        // another operation is still finishing. A later goal cancels it.
+        long until = SystemClock.elapsedRealtime() + TASK_MAINTENANCE_MS;
+        if (activeOperationId != 0) {
+            pendingHomeReturn = task;
+            pendingHomeReturnUntil = until;
+            return;
+        }
+        dispatchHomeReturn(task, until);
+    }
+
+    private void dispatchHomeReturn(int task, long until) {
+        pendingReconcile = false;
         ensureNativeBackend();
-        int operation = beginOperation();
+        int operation = beginOperation(until);
         if (operation == 0) return;
         backend.returnHome(selectedPackage(), task, activity.getPackageName(), activity.getTaskId(), result -> {
             if (!finishOperation(operation, result, selectedPackage())) return;

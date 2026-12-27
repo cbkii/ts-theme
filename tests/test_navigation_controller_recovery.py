@@ -66,14 +66,14 @@ void setRecoveryActions(Runnable r,Runnable f){retry=r;} void showStartupUnavail
 void showFailure(String d,Runnable r,Runnable f){error=d;retry=r;fullscreen=f;} void showUnavailable(String d,Runnable r){}
 void showFullscreenOnly(String d,Runnable r){starting="FSONLY:"+d;} }
 class CompactStartupClient {static void suppressForBoot(android.app.Activity a){} static boolean automaticAllowed(android.app.Activity a){return true;}
-static CompactStartupClient latest;static Snapshot next=Snapshot.known();int admissions;
-static final class Snapshot {final boolean compatible,enabled,rendererReady,consentKnown,providerAvailable;boolean acquisitionEnded;final int task;final int pid=1,activityInstance=1;static boolean fresh=true;
+static CompactStartupClient latest;static Snapshot next=Snapshot.known();int admissions,suspensions;
+static final class Snapshot {final boolean compatible,enabled,rendererReady,consentKnown,providerAvailable;boolean acquisitionEnded;final int task;final int pid=1;int activityInstance=1;static boolean fresh=true;
 Snapshot(boolean c,boolean e,boolean r,int t){compatible=c;consentKnown=c;providerAvailable=c;enabled=e;rendererReady=r;task=t;acquisitionEnded=false;}
 final long expiry=android.os.SystemClock.now+8000;long automaticExpiry(){return consentKnown&&enabled&&!acquisitionEnded?expiry:-1L;}boolean allowsAutomatic(long now){return now>=expiry-8000&&now<automaticExpiry();}boolean surfaceMatches(int w,int h){return rendererReady;} boolean freshFor(Snapshot prior,long at,boolean resized){return at<0||fresh;} static Snapshot unknown(){return new Snapshot(false,false,false,-1);}static Snapshot known(){return new Snapshot(true,true,true,42);}}
 private final java.util.function.Consumer<Snapshot> callback;
 CompactStartupClient(android.app.Activity a,java.util.function.Consumer<Snapshot> c){callback=c;latest=this;}
 java.util.function.IntConsumer homeReturn;static void back(int task){latest.homeReturn.accept(task);}
-static void deliver(){if(next!=null)latest.callback.accept(next);}void setHomeReturnCallback(java.util.function.IntConsumer cb){homeReturn=cb;} void watch(){}void watch(boolean newAdmission){if(newAdmission)admissions++;}void refresh(){}void suspendPolling(){}void close(){}
+static void deliver(){if(next!=null)latest.callback.accept(next);}void setHomeReturnCallback(java.util.function.IntConsumer cb){homeReturn=cb;} void watch(){}void watch(boolean newAdmission){if(newAdmission)admissions++;}void refresh(){}void suspendPolling(){suspensions++;}void close(){}
 }
 class HomeNavigationSurfacePolicy {static final String NATIVE_WINDOW="native",FULLSCREEN="full";
 static String mode(android.app.Activity a){return NATIVE_WINDOW;}}
@@ -131,7 +131,92 @@ NavigationProvider.launches=0;MediaEventTrace.events.clear();workMs=0;android.vi
 public class Harness {
 static void check(boolean b,String m){if(!b)throw new AssertionError(m+" presents="+RawFreeformTaskBackend.presents+" resumes="+RawFreeformTaskBackend.resumes+" verifies="+RawFreeformTaskBackend.verifies+" statuses="+RawFreeformTaskBackend.statuses+" configured="+ (m.isEmpty()?"": "see phase"));}
 static NavigationWindowController start(NativeNavigationPanel p){NavigationWindowController c=new NavigationWindowController(new android.app.Activity(),p);c.onHomeVisible();CompactStartupClient.deliver();return c;}
+static void recoveryEdge(String edge) {
+ RawFreeformTaskBackend.reset();
+ NativeNavigationPanel p=new NativeNavigationPanel();
+ NavigationWindowController c;
+ switch (edge) {
+ case "touch-retry":
+   TestingProfiles.nav="N2";CompactStartupClient.next=CompactStartupClient.Snapshot.unknown();
+   c=start(p);RawFreeformTaskBackend.delayed=true;p.retry.run();
+   check(RawFreeformTaskBackend.held!=null,"Retry not in flight");
+   c.cancelAutomaticColdStart("touch");
+   RawFreeformTaskBackend.delayed=false;RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());
+   check(!"manual".equals(RawFreeformTaskBackend.coldPolicy),"superseded Retry retained manual launch admission");
+   android.os.SystemClock.now+=90000;
+   CompactStartupClient.next=CompactStartupClient.Snapshot.known();CompactStartupClient.deliver();
+   c.onHomeVisible(true);android.view.View.drain();
+   check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==1,"HOME lost late Retry task "+p.error);
+   break;
+ case "drawer":
+ case "return":
+   TestingProfiles.nav="N2";RawFreeformTaskBackend.first="BOOTSTRAP_PENDING";
+   CompactStartupClient.next=CompactStartupClient.Snapshot.unknown();
+   c=start(p);p.retry.run();
+   check(RawFreeformTaskBackend.presents==1&&p.starting.startsWith("Starting Maps"),"Retry not observing bootstrap");
+   c.cancelAutomaticColdStart("touch");
+   android.os.SystemClock.now+=90000;
+   if ("drawer".equals(edge)) {
+     int[] opened={0};c.openLauncherOverlay(()->opened[0]++);
+     check(opened[0]==1&&RawFreeformTaskBackend.suspends==1,"drawer inherited cancelled Retry "+p.error);
+   } else {
+     CompactStartupClient.next=CompactStartupClient.Snapshot.known();
+     CompactStartupClient.deliver();
+     c.onHomeVisible(true);android.view.View.drain();
+     check(c.startupNavigationReady()&&RawFreeformTaskBackend.presents==1,"explicit HOME inherited cancelled Retry "+p.error);
+   }
+   check(!"manual".equals(RawFreeformTaskBackend.coldPolicy),"manual admission survived input yield");
+   break;
+ case "new-host":
+   CompactStartupClient.Snapshot.fresh=false;RawFreeformTaskBackend.first="HIDDEN";
+   c=start(p);
+   check(!c.startupNavigationReady(),"stale host was ready");
+   CompactStartupClient.Snapshot.fresh=true;CompactStartupClient.next=CompactStartupClient.Snapshot.known();
+   CompactStartupClient.next.activityInstance=2;
+   CompactStartupClient.deliver();
+   check(c.startupNavigationReady()&&p.configured==1,"new host invalidated its own fresh presentation");
+   android.view.View.drain();
+   check(RawFreeformTaskBackend.verifies==0&&RawFreeformTaskBackend.presents==1,"new host caused duplicate task work");
+   break;
+ case "superseded-back":
+ case "expired-back":
+ case "queued-back":
+   c=start(p);android.view.View.drain();
+   RawFreeformTaskBackend.delayed=true;c.restorePresentationAfterStaging();
+   long backTime=android.os.SystemClock.now;
+   CompactStartupClient.back(42);
+   if ("superseded-back".equals(edge)) c.launchAfterSuspension(()->{});
+   android.os.SystemClock.now+=("expired-back".equals(edge)?12001:500);
+   RawFreeformTaskBackend.delayed=false;RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());
+   if ("queued-back".equals(edge))
+     check(RawFreeformTaskBackend.homeReturns==1&&RawFreeformTaskBackend.deadline==backTime+12000,"queued BACK reset its deadline");
+   else
+     check(RawFreeformTaskBackend.homeReturns==0,"obsolete BACK reached the worker");
+   break;
+ case "hidden":
+   c=start(p);android.view.View.drain();
+   RawFreeformTaskBackend.delayed=true;
+   c.restorePresentationAfterStaging();
+   check(RawFreeformTaskBackend.held!=null,"warm resume missing");
+   c.onHomeStopped();
+   RawFreeformTaskBackend.delayed=false;RawFreeformTaskBackend.held.onResult(RawFreeformTaskBackend.good());
+   check(CompactStartupClient.latest.suspensions==1,"hidden warm resume kept polling");
+   break;
+ default:
+   c=start(p);android.view.View.drain();RawFreeformTaskBackend.fullscreenCode=edge;
+   c.openFullscreen(null);c.onHomeStopped();
+   check(NavigationProvider.launches==1,"no ordinary fallback");
+   android.os.SystemClock.now+=90000;
+   CompactStartupClient.back(42);
+   check(RawFreeformTaskBackend.homeReturns==1&&RawFreeformTaskBackend.returnedTask==42,"BACK lost to old presentation budget "+p.error);
+   check(RawFreeformTaskBackend.deadline==android.os.SystemClock.now+12000&&!"manual".equals(RawFreeformTaskBackend.coldPolicy),
+         "BACK enlarged cold admission");
+   check(!c.startupNavigationReady(),"rejected BACK fabricated a presentation");
+ }
+ c.destroy();
+}
 public static void main(String[] args)throws Exception{
+ if(args.length>0){recoveryEdge(args[0]);return;}
  RawFreeformTaskBackend.reset();NativeNavigationPanel p=new NativeNavigationPanel();start(p);android.view.View.drain();
  check(p.configured==1&&RawFreeformTaskBackend.presents==1&&RawFreeformTaskBackend.statuses==2,"transient acquisition never recovered");
  RawFreeformTaskBackend.reset();RawFreeformTaskBackend.first="COMPONENT_UNKNOWN";p=new NativeNavigationPanel();start(p);android.view.View.drain();
@@ -634,3 +719,8 @@ public static void main(String[] args)throws Exception{
             result = subprocess.run(['java', '-cp', str(root / 'classes'),
                                      'com.cbkii.ts18launcher.Harness'], check=True, text=True)
             self.assertEqual(0, result.returncode)
+            for edge in ('drawer', 'return', 'new-host', 'hidden', 'ROOT_UNAVAILABLE', 'USER_ACTIVITY',
+                         'superseded-back', 'expired-back', 'queued-back', 'touch-retry'):
+                with self.subTest(edge=edge):
+                    subprocess.run(['java', '-cp', str(root / 'classes'),
+                                    'com.cbkii.ts18launcher.Harness', edge], check=True, text=True)
