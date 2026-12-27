@@ -126,7 +126,9 @@ class DirectMediaEngineContractTests(unittest.TestCase):
         self.assertIn("radioRetention.present(facade.state(MediaSourceKey.RADIO), now)", launcher)
         self.assertIn("? DirectMediaPresentation.snapshot(musicShown)", launcher)
         self.assertIn("? DirectMediaPresentation.snapshot(radioShown)", launcher)
-        self.assertIn("mediaFacade().setStateListener(null);", launcher)
+        self.assertIn("facade.setStateListener(mediaObserver);", launcher)
+        self.assertIn("if (mediaFacade().clearStateListener(mediaObserver))", launcher)
+        self.assertNotIn("setStateListener(null)", launcher)
         self.assertIn("R.drawable.ic_media_unavailable", launcher)
 
 

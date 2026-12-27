@@ -138,6 +138,13 @@ public final class MediaFeatureFacade {
 
     public void setStateListener(MediaBackend.StateListener listener) { this.listener = listener; }
 
+    /** A replacement HOME can start before the old Activity stops. Only the owner may release it. */
+    public boolean clearStateListener(MediaBackend.StateListener owner) {
+        if (owner == null || listener != owner) return false;
+        listener = null;
+        return true;
+    }
+
     public void setReadinessListener(MediaBackend.StateListener listener) { readinessListener = listener; }
 
     public void preparePassive(MediaSourceKey key, long epoch) {

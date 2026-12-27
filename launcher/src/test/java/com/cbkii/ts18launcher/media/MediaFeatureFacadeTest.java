@@ -233,6 +233,27 @@ public class MediaFeatureFacadeTest {
         assertSame(MediaEngine.LEGACY, seen.get(1).engine);
     }
 
+    @Test public void lateStopCannotRemoveTheNextHomeOrItsReadinessObserver() {
+        requested.put(MediaSourceKey.MUSIC, MediaEngine.DIRECT);
+        MediaFeatureFacade facade = facade();
+        List<MediaSourceState> old = new ArrayList<>(), current = new ArrayList<>(), readiness = new ArrayList<>();
+        MediaBackend.StateListener first = old::add;
+        MediaBackend.StateListener next = current::add;
+        facade.setReadinessListener(readiness::add);
+        facade.setStateListener(first);
+        direct.publish(MediaSourceKey.MUSIC);
+        facade.setStateListener(next);
+        assertFalse(facade.clearStateListener(first));
+        direct.publish(MediaSourceKey.MUSIC);
+        legacy.publish(MediaSourceKey.RADIO);
+        assertTrue(facade.clearStateListener(next));
+        assertFalse(facade.clearStateListener(next));
+        direct.publish(MediaSourceKey.MUSIC);
+        assertEquals(1, old.size());
+        assertEquals(2, current.size());
+        assertEquals(4, readiness.size());
+    }
+
     @Test public void storedEngineValuesFailSafeToLegacy() {
         assertEquals(MediaEngine.DIRECT, MediaEngine.fromStored("m2"));
         for (String value : new String[] {null, "", "legacy", "M2", "m3", "direct", "virtual"})

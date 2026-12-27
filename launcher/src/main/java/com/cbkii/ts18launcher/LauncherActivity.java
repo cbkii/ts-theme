@@ -18,6 +18,7 @@ import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextClock;
 
+import com.cbkii.ts18launcher.media.MediaBackend;
 import com.cbkii.ts18launcher.media.MediaEngine;
 import com.cbkii.ts18launcher.media.MediaFeatureFacade;
 import com.cbkii.ts18launcher.media.MediaSourceKey;
@@ -38,6 +39,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     private final DirectMetadataRetention musicRetention = new DirectMetadataRetention();
     private final DirectMetadataRetention radioRetention = new DirectMetadataRetention();
     private final Runnable retentionExpiry = this::applyEffectiveMediaState;
+    private final MediaBackend.StateListener mediaObserver = state -> applyEffectiveMediaState();
     private static final long MEDIA_READY_RECONCILE_DELAY_MS = 250L;
 
     private FrameLayout root;
@@ -297,8 +299,9 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         MediaListenerService.refreshActiveSessions();
         // A source served by the direct engine reports through the facade, never through the
         // legacy observers above.
-        mediaFacade().setStateListener(state -> applyEffectiveMediaState());
-        mediaFacade().refresh();
+        MediaFeatureFacade facade = mediaFacade();
+        facade.setStateListener(mediaObserver);
+        facade.refresh();
         applyRailConfiguration();
         scheduleMediaReadiness();
         root.post(this::updateNavigationSurface);
@@ -319,10 +322,10 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         // A masked source transaction temporarily stops HOME but still owns its original Play.
         boolean maskedHandoff = readinessLoader != null && readinessLoader.ownsMask();
         if (!maskedHandoff) mediaStatusGeneration++;
-        ProcessMediaSessionMonitor.setVisible(this, false);
+        if (mediaFacade().clearStateListener(mediaObserver))
+            ProcessMediaSessionMonitor.setVisible(this, false);
         ProcessMediaSessionMonitor.removeObserver(this);
         MediaListenerService.removeObserver(this);
-        mediaFacade().setStateListener(null);
         directFailureText = "";
         if (appDrawerPanel != null && appDrawerPanel.isOpen()) appDrawerPanel.hideImmediately();
         if (navigationWindowController != null && !maskedHandoff) navigationWindowController.onHomeStopped();
