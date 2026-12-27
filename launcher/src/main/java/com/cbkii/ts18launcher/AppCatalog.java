@@ -255,10 +255,11 @@ final class AppCatalog {
     }
 
     // Placeholders are white glyphs, which vanish on the Day drawer and editor surfaces.
-    // Tint them as ShortcutSlot tints role icons. A real app icon is never tinted.
-    private void showPlaceholder(ImageView view, int placeholder) {
+    // Tint them as ShortcutSlot tints role icons, from the view's own context.
+    // A real app icon is never tinted.
+    private static void showPlaceholder(ImageView view, int placeholder) {
         view.setImageResource(placeholder);
-        view.setImageTintList(ColorStateList.valueOf(AutomotiveUi.color(app, R.color.ui_icon)));
+        view.setImageTintList(ColorStateList.valueOf(AutomotiveUi.color(view.getContext(), R.color.ui_icon)));
     }
 
     private void showIcon(ImageView view, Bitmap bitmap) {

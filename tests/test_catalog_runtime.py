@@ -100,6 +100,8 @@ class DrawerCatalogRuntime(unittest.TestCase):
                 public void setImageResource(int id){image=null;placeholders++;}
                 public void setImageDrawable(android.graphics.drawable.Drawable drawable){image=drawable;updates++;}
                 public android.content.res.ColorStateList tint;
+                public final android.content.Context context=new android.content.Context();
+                public android.content.Context getContext(){return context;}
                 public void setImageTintList(android.content.res.ColorStateList t){tint=t;}
             }""",
             "android/content/res/ColorStateList": """public class ColorStateList {

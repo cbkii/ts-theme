@@ -113,7 +113,10 @@ public class DrawerAppearanceTest {
                      Robolectric.buildActivity(SettingsActivity.class).create()) {
             SettingsActivity activity = controller.get();
             LauncherPrefs.setPackage(activity, LauncherPrefs.QUICK_KEYS[0], TARGET);
+            // Day is the case a white glyph cannot survive. Fix it so the clock cannot choose.
+            LauncherPrefs.setAppearanceMode(activity, LauncherPrefs.APPEARANCE_DAY);
             int glyph = AutomotiveUi.color(activity, R.color.ui_icon);
+            assertEquals(activity.getColor(R.color.ui_high_text), glyph);
             // The target is not installed here, so its white placeholder remains. It must
             // follow the appearance instead of vanishing on a light surface.
             ShortcutEditorView editor = new ShortcutEditorView(activity, false, 0, () -> {});
