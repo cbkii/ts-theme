@@ -113,11 +113,24 @@ public class DrawerAppearanceTest {
                      Robolectric.buildActivity(SettingsActivity.class).create()) {
             SettingsActivity activity = controller.get();
             LauncherPrefs.setPackage(activity, LauncherPrefs.QUICK_KEYS[0], TARGET);
+            // Day is the case a white glyph cannot survive. Fix it so the clock cannot choose.
+            LauncherPrefs.setAppearanceMode(activity, LauncherPrefs.APPEARANCE_DAY);
+            int glyph = AutomotiveUi.color(activity, R.color.ui_icon);
+            assertEquals(activity.getColor(R.color.ui_high_text), glyph);
+            // The target is not installed here, so its white placeholder remains. It must
+            // follow the appearance instead of vanishing on a light surface.
             ShortcutEditorView editor = new ShortcutEditorView(activity, false, 0, () -> {});
-            assertEquals(2, boundPreviews(editor));
+            assertEquals(2, boundPreviews(editor, glyph));
+            // A delivered app icon keeps its own colours.
+            LruCache<String, Bitmap> cache = getField(AppCatalog.get(activity), "icons");
+            for (String key : boundKeys(editor, new java.util.LinkedHashSet<>()))
+                cache.put(key, Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888));
+            ShortcutEditorView loaded = new ShortcutEditorView(activity, false, 0, () -> {});
+            assertEquals(2, boundPreviews(loaded, glyph));
+            assertEquals(2, deliveredIcons(loaded));
             UiPersonalizationPrefs.setQuickIcon(activity, 0, SlotIconCatalog.VALUES[1]);
             ShortcutEditorView custom = new ShortcutEditorView(activity, false, 0, () -> {});
-            assertEquals(1, boundPreviews(custom));
+            assertEquals(1, boundPreviews(custom, glyph));
             assertEquals(1, tintedResources(custom));
             assertEquals(TARGET, LauncherPrefs.packageFor(activity, LauncherPrefs.QUICK_KEYS[0]));
         }
@@ -137,19 +150,43 @@ public class DrawerAppearanceTest {
         return count;
     }
 
-    private static int boundPreviews(View view) {
+    private static int boundPreviews(View view, int glyph) {
         if (view instanceof ImageView && view.getTag(R.id.catalog_icon_target) instanceof String) {
             ImageView image = (ImageView) view;
             String key = (String) view.getTag(R.id.catalog_icon_target);
             assertTrue(key.contains(":" + TARGET + ":"));
             assertNull(image.getColorFilter());
-            assertNull(image.getImageTintList());
+            if (image.getDrawable() instanceof BitmapDrawable) assertNull(image.getImageTintList());
+            else {
+                assertNotNull("placeholder must follow the appearance", image.getImageTintList());
+                assertEquals(glyph, image.getImageTintList().getDefaultColor());
+            }
             return 1;
         }
         int count = 0;
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); ++i) count += boundPreviews(group.getChildAt(i));
+            for (int i = 0; i < group.getChildCount(); ++i) count += boundPreviews(group.getChildAt(i), glyph);
+        }
+        return count;
+    }
+
+    private static java.util.Set<String> boundKeys(View view, java.util.Set<String> keys) {
+        if (view.getTag(R.id.catalog_icon_target) instanceof String)
+            keys.add((String) view.getTag(R.id.catalog_icon_target));
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); ++i) boundKeys(group.getChildAt(i), keys);
+        }
+        return keys;
+    }
+
+    private static int deliveredIcons(View view) {
+        int count = view instanceof ImageView && ((ImageView) view).getDrawable() instanceof BitmapDrawable
+                && view.getTag(R.id.catalog_icon_target) instanceof String ? 1 : 0;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); ++i) count += deliveredIcons(group.getChildAt(i));
         }
         return count;
     }

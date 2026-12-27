@@ -99,6 +99,14 @@ class DrawerCatalogRuntime(unittest.TestCase):
                 public android.graphics.drawable.Drawable getDrawable(){return image;}
                 public void setImageResource(int id){image=null;placeholders++;}
                 public void setImageDrawable(android.graphics.drawable.Drawable drawable){image=drawable;updates++;}
+                public android.content.res.ColorStateList tint;
+                public final android.content.Context context=new android.content.Context();
+                public android.content.Context getContext(){return context;}
+                public void setImageTintList(android.content.res.ColorStateList t){tint=t;}
+            }""",
+            "android/content/res/ColorStateList": """public class ColorStateList {
+                public final int color;ColorStateList(int c){color=c;}
+                public static ColorStateList valueOf(int c){return new ColorStateList(c);}
             }""",
             PKG+"platform/TopwayAdapter": "public class TopwayAdapter {public static void invalidatePackages(){}}",
             PKG+"Probe": """import android.content.Context;
@@ -107,7 +115,9 @@ import android.content.pm.ResolveInfo;
 import android.os.Handler;
 import android.widget.ImageView;
 import java.util.concurrent.*;
-class R {static class id {static int catalog_icon_target;} static class drawable {static int ic_shortcut;}}
+class R {static class id {static int catalog_icon_target;} static class drawable {static int ic_shortcut;}
+    static class color {static int ui_icon=7;}}
+class AutomotiveUi {static int color(Context c,int id){return id==R.color.ui_icon?0xff101820:0;}}
 class RadioProvider {static void invalidate(){}}
 class AppResolver {static String packagePart(String t){return t.split("/")[0];}static void invalidateLabels(){}}
 public class Probe {
@@ -146,6 +156,7 @@ public class Probe {
             check(found.get(1).matches("mus")&&found.get(1).matches(".app")
                     && !found.get(1).matches("absent"),"search keys");
             check(cell.updates==1&&peer.updates==1&&app.pm.reads==1,"stale or duplicate icon work");
+            check(cell.tint==null&&peer.tint==null,"delivered app icon kept the placeholder tint");
             for(int i=0;i<100;++i)catalog.bindIcon(cell,"demo.app/Alias",64);
             check(cell.updates==1&&app.pm.reads==1,"duplicate cached drawable assignment");
             catalog.bindIcon(cell,"demo.app/Main",64);
@@ -166,6 +177,14 @@ public class Probe {
             catalog.invalidate();
             catalog.bindIcon(cell,"demo.app/Main",128);drain(worker);
             check(cell.updates==4,"full refresh delivered stale icon");
+            ImageView waiting=new ImageView();catalog.bindIcon(waiting,"demo.app/Waiting",64);
+            check(waiting.placeholders==1&&waiting.tint!=null&&waiting.tint.color==0xff101820,
+                    "white placeholder was not tinted for the current appearance");
+            drain(worker);
+            check(waiting.tint==null&&waiting.updates==1,"delivered icon was tinted or not shown");
+            ImageView reused=new ImageView();reused.tint=android.content.res.ColorStateList.valueOf(1);
+            catalog.bindIcon(reused,"demo.app/Main",128);
+            check(reused.tint==null&&reused.updates==1,"cached app icon inherited an earlier tint");
         } finally {gate.countDown();worker.shutdownNow();}
     }
 }""",
