@@ -81,6 +81,22 @@ Cold-bind interpretation, verified against the AOSP 10 sources (`MediaBrowser`, 
 - **Binding.** The framework calls `onBind` once per service instance for each intent; later binds reuse the cached binder. A missing `phase=bind` on a warm attempt is therefore normal, and a recreated service calls `onBind` again.
 - **Collector gap.** The v3.7 `framework` stream filters on `MediaBrowserServiceCompat` and does not capture `MediaBrowserService`. A null root still shows as client `onConnectFailed for …`, which v3.7 does capture. The server line would add the service class. The next collector revision may add `MediaBrowserService:I` under its own version; the v3.7 module bytes stay unchanged.
 
+## Companion changes since the v3.7 builds (27 December source review)
+
+Static review of every commit after the v3.7 companions: Organic Maps `2c861a8..master` (51 commits), Auxio `b13a0b9..dev` (28 commits), and #61 for the launcher. None of these is v3.7 physical evidence. Before attributing a v3.7 symptom to the launcher, rule out these companion-side causes. Each is present in the v3.7 companions and changed afterwards.
+
+| v3.7 symptom | v3.7 cause (evidence) | Changed in |
+|---|---|---|
+| InCar voice guidance found off after a boot | **Static:** every `TtsPlayer` engine failure path calls `lockDown()`, which persists `TTS.setEnabled(false)`. `initialize()` does not retry while unavailable. **Inference:** one slow or failed TTS bind at a cold boot mutes all later drives. | Maps `0bcebd14ed`, `d761b8fdbb`, `2a83e125fb` |
+| No tone when TTS is unavailable | **Observation (file):** `in_car_tts_fallback.ogg` (blob `b4c2177d30`) is not decodable. `ffmpeg` reports a CRC mismatch, and there is no Ogg page after the 3,650-byte headers, so it has no audio packets. `speed_cams_beep.m4a` and the 19 voice-pack clips decode. | Maps `a5035eb0a7` (PCM WAV, verified uncompressed in each APK) |
+| Music left ducked after a Maps prompt | **Static:** navigation speech focus is not released when the engine never sends a terminal callback, or when `isSpeaking()` throws | Maps `ea82cd3037`, `41e4f35617` |
+| Clipped arrival prompt; stale "then …" after a new turn | **Static:** `onDestroy` stopped speech at arrival. A superseded submission loop appended its suffix. | Maps `836dc9fc39`, `d68844d3c6` |
+| Guidance stops, or planning stays "calculating", after HOME replaces the Maps Activity | **Static:** UI hosts stopped `NavigationService`. The old Activity's `detach()` cleared the new container. | Maps `4965e82262`, `80c1aea899` |
+| F13: map blank after a surface recovery; mask lifted over a background-only frame; next tap swallowed or zoomed after HOME | **Static:** the process-static renderer context counter could miss or duplicate the ready announcement. The empty init frame reported presentation. Gesture state was not reset on `ACTION_CANCEL`. | Maps `7e589e747a`, `ffe673a2ad`, `07783ffe73` |
+| A Topway display keeps old metadata after its broadcast mode is switched off in Auxio Settings | **Static:** the mode-exit clear in Auxio `7b9fd2825` is reachable only from the coordinator setter, which nothing calls. The Settings preference writes the mode directly, so no clear is sent. | **Open:** awaits a decision on sending one clear after broadcasting is disabled |
+
+Read-only discriminators for the first two rows: the Maps TTS-enabled preference compared with the boot's `Failed to … TextToSpeech` lines, and a MediaPlayer error at the fallback cue. Current Maps builds add a separate test tone and a voice test with a reported outcome (done, failed, timeout, no focus, busy). They also add a dimension-only `InCarGeometry` line to `dumpsys activity` for F13. v3.7 has none of these.
+
 ## Test-environment note
 
 Several host harnesses assume a non-root user and a clean JVM stderr. Run as root, or with an injected `JAVA_TOOL_OPTIONS` or `_JAVA_OPTIONS` banner (unset both), they fail spuriously (`test_root_task_session_server`, `test_navigation_lifecycle`). `test_campaign` native-worker interruption also depends on process-group signalling that some sandboxes do not provide. CI runs as a normal user.
