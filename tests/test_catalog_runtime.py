@@ -86,12 +86,16 @@ class DrawerCatalogRuntime(unittest.TestCase):
                 public void setBounds(int a,int b,int c,int d){}public void draw(android.graphics.Canvas c){}
             }""",
             "android/graphics/drawable/BitmapDrawable": """public class BitmapDrawable extends Drawable {
-                public BitmapDrawable(Object r,android.graphics.Bitmap b){} }""",
+                private final android.graphics.Bitmap bitmap;
+                public BitmapDrawable(Object r,android.graphics.Bitmap b){bitmap=b;}
+                public android.graphics.Bitmap getBitmap(){return bitmap;} }""",
             "android/widget/ImageView": """public class ImageView {
                 Object tag; public int placeholders,updates;
                 public void setTag(int id,Object value){tag=value;}public Object getTag(int id){return tag;}
-                public void setImageResource(int id){placeholders++;}
-                public void setImageDrawable(android.graphics.drawable.Drawable drawable){updates++;}
+                private android.graphics.drawable.Drawable image;
+                public android.graphics.drawable.Drawable getDrawable(){return image;}
+                public void setImageResource(int id){image=null;placeholders++;}
+                public void setImageDrawable(android.graphics.drawable.Drawable drawable){image=drawable;updates++;}
             }""",
             PKG+"platform/TopwayAdapter": "public class TopwayAdapter {public static void invalidatePackages(){}}",
             PKG+"Probe": """import android.content.Context;
@@ -139,6 +143,8 @@ public class Probe {
             check(found.get(1).matches("mus")&&found.get(1).matches(".app")
                     && !found.get(1).matches("absent"),"search keys");
             check(cell.updates==1&&peer.updates==1&&app.pm.reads==1,"stale or duplicate icon work");
+            for(int i=0;i<100;++i)catalog.bindIcon(cell,"demo.app/Alias",64);
+            check(cell.updates==1&&app.pm.reads==1,"duplicate cached drawable assignment");
             catalog.bindIcon(cell,"demo.app/Main",64);
             catalog.bindIcon(peer,"demo.app/Main",64);
             catalog.bindIcon(cell,"demo.app/Alias",64);
