@@ -543,11 +543,22 @@ require_handoff_foreground() {
 require_home_presentation() {
   allowed_navigation="$1"
   capture_activity || fail TASK_OBSERVATION_UNCERTAIN
-  home_identity="$(parse_task_snapshot com.cbkii.ts18launcher 0)"
-  read -r home_kind home_identity_task _ <<EOF_HOME
+  # A replaced launcher may have a stale HOME record. Use the initiating
+  # Activity's ID and verify its live top. Never pick the most recent task.
+  home_hint=0
+  if [ -n "${TS18_HOME_TASK+x}" ]; then
+    home_hint="$TS18_HOME_TASK"
+    if ! valid_uint "$home_hint" || [ "$home_hint" -le 0 ]; then fail FOREGROUND_CHANGED; fi
+  fi
+  home_identity="$(parse_task_snapshot com.cbkii.ts18launcher "$home_hint")"
+  read -r home_kind home_identity_task _ home_display home_mode _ home_top _ <<EOF_HOME
 $home_identity
 EOF_HOME
-  [ "$home_kind" = FOUND ] || fail FOREGROUND_CHANGED
+  if [ "$home_kind" != FOUND ] || [ "$home_display" != 0 ] || [ "$home_mode" != 1 ]; then fail FOREGROUND_CHANGED; fi
+  case "$home_top" in
+    com.cbkii.ts18launcher/com.cbkii.ts18launcher.HomeAlias|com.cbkii.ts18launcher/com.cbkii.ts18launcher.LauncherActivity) ;;
+    *) fail FOREGROUND_CHANGED ;;
+  esac
   presentation_foreground="$(parse_foreground_task_snapshot)"
   [ "$presentation_foreground" = "$home_identity_task" ] && return 0
   [ "$allowed_navigation" -gt 0 ] && [ "$presentation_foreground" = "$allowed_navigation" ] && return 0

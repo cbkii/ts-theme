@@ -73,6 +73,11 @@ elif cmd == 'dumpsys':
         if task == 42 and 'history_top' in s:
             print('      * Hist #1: ActivityRecord{fake u0 %s t42}' % s['history_top'])
         print('      * Hist #0: ActivityRecord{fake u0 %s t%s}' % (component, task))
+    if s.get('second_home'):
+        print('  Stack #6: type=home mode=fullscreen')
+        print('    Task id #8')
+        print('    * TaskRecord{fake #8 A=com.cbkii.ts18launcher U=0 StackId=6 sz=1}')
+        print('      * Hist #0: ActivityRecord{fake u0 com.cbkii.ts18launcher/.HomeAlias t8}')
     pkg = 'app.organicmaps.incar/app.organicmaps.MwmActivity' if s['focus'] == 42 else 'com.cbkii.ts18launcher/.HomeAlias'
     print('  mResumedActivity: ActivityRecord{fake u0 %s t%s}' % (pkg, s['focus']))
     if 'top_focus' in s:
@@ -234,6 +239,9 @@ class NavigationLifecycleTest(unittest.TestCase):
             def invoke():
                 env = {**os.environ, 'ANDROID_STATE': str(state_path), 'TS18_METHOD': method,
                        'TS18_TRANSITION': transition, 'TS18_COLD_POLICY': cold_policy}
+                env.pop('TS18_HOME_TASK', None)
+                if 'caller_home' in overrides:
+                    env['TS18_HOME_TASK'] = str(overrides['caller_home'])
                 if consent_seconds is not None:
                     now = int(float(Path('/proc/uptime').read_text().split()[0]))
                     env['TS18_CONSENT_UNTIL_S'] = str(now + consent_seconds)
@@ -528,6 +536,34 @@ class NavigationLifecycleTest(unittest.TestCase):
         self.assertIn('LAUNCH_PENDING', result.stdout)
         self.assertEqual(0, state['start_dispatches'])
         self.assertEqual([self.RUN2_CLAIM], state['claim_states'])
+
+    def test_home_task_identity_survives_a_second_launcher_record(self):
+        for focus in (7, 42):
+            with self.subTest(focus=focus):
+                result, state = self.run_helper(self.FULLSCREEN, focus=focus, second_home=True,
+                    caller_home=7, bridge_available=True)
+                self.assertEqual(0, result.returncode, result.stdout)
+                self.assertEqual(42, state['focus'])
+                self.assertEqual(0, state['start_dispatches'])
+        for caller in (0, 8, 99, "x"):
+            result, state = self.run_helper(self.FULLSCREEN, focus=7, second_home=True,
+                caller_home=caller, bridge_available=True)
+            self.assertNotEqual(0, result.returncode)
+            self.assertEqual([], state['commands'])
+        for component in ('com.cbkii.ts18launcher/.AppDrawerActivity', 'other.app/.Other'):
+            result, state = self.run_helper(self.FULLSCREEN, focus=7, home_component=component,
+                caller_home=7, bridge_available=True)
+            self.assertNotEqual(0, result.returncode)
+            self.assertEqual([], state['commands'])
+
+    def test_n2_only_restores_the_caller_home_after_replacement(self):
+        result, state = self.run_helper(['present-native', '0', 'app.organicmaps.incar',
+            'app.organicmaps.incar/app.organicmaps.SplashActivity', '0', '141', '1131', '702', '0', '1'],
+            focus=7, nav_alive=False, second_home=True, caller_home=7, bridge_available=True,
+            cold_component='app.organicmaps.MwmActivity', method='N2', transition='bridge')
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertEqual(1, state['start_dispatches'])
+        self.assertEqual(['7','42'], [c[2] for c in state['commands'] if c[:2]==['task','focus']])
 
     def test_fullscreen_requires_home_or_same_map_foreground_before_dispatch(self):
         dialog = 'com.android.permissioncontroller/.GrantPermissionsActivity'

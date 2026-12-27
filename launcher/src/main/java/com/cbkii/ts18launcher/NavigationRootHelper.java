@@ -25,6 +25,7 @@ final class NavigationRootHelper {
     private static final long COMMAND_TIMEOUT_MS = 12000L;
 
     private final Context context;
+    private final int homeTaskId;
     private final String rootDir;
     private final String rootHelper;
     private boolean installedThisProcess;
@@ -108,6 +109,9 @@ final class NavigationRootHelper {
 
     NavigationRootHelper(Context context) {
         this.context = context.getApplicationContext();
+        // The package can own several tasks across an update. Keep only the
+        // initiating task ID, never the Activity itself.
+        homeTaskId = context instanceof android.app.Activity ? ((android.app.Activity) context).getTaskId() : -1;
         rootDir = new File(this.context.getNoBackupFilesDir(), "navigation-root").getAbsolutePath();
         rootHelper = rootDir + "/nav-window.sh";
     }
@@ -175,6 +179,7 @@ final class NavigationRootHelper {
         long shellDeadline = (android.os.SystemClock.elapsedRealtime() + budget) / 1000L;
         StringBuilder command = new StringBuilder("TS18_DEADLINE_S=").append(shellDeadline)
                 .append(" TS18_STATE_DIR=").append(singleQuote(rootDir))
+                .append(" TS18_HOME_TASK=").append(homeTaskId)
                 .append(" TS18_STAGE_UNTIL=").append(deadline)
                 .append(" TS18_MASK_TITLE=").append(singleQuote(StartupMaskFocus.activeTitle))
                 .append(" TS18_COLD_POLICY=").append(dispatchColdPolicy())

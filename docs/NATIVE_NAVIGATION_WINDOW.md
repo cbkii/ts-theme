@@ -51,7 +51,7 @@ A paused Organic Maps splash can defer the transition to the map until it is res
 
 This operation only requests focus. It never starts an Activity, changes bounds, releases the launch claim or retries an uncertain result. The controller must still observe the map in the same task and obtain current renderer evidence. A matching renderer transition can advance the next scheduled observation. User input cancels automatic continuation. An explicit HOME intent after a cancelled wait can renew the expired observation budget without renewing a live operation.
 
-Navigation work keeps the presentation generation captured at submission, including while queued or waiting for an admission check. A newer presentation invalidates outstanding requests. For fullscreen handoff, the helper also checks the foreground task and focused window before launch, mode change or focus. A fullscreen map already in front skips the focus command and still requires geometry and input checks.
+Navigation work keeps the presentation generation captured at submission, including while queued or waiting for an admission check. A newer presentation invalidates outstanding requests. The shell verifies the initiating HOME task ID against the live user, display, mode and HOME component. A second launcher record left after an update cannot substitute for that task. For fullscreen handoff, the helper also checks the foreground task and focused window before launch, mode change or focus. A fullscreen map already in front skips the focus command and still requires geometry and input checks.
 
 ## Exact Android-10 parsing
 

@@ -33,6 +33,11 @@ public class Context {
     public Context getAssets(){throw new AssertionError("unexpected fallback");}
     public java.io.InputStream open(String name){throw new AssertionError(name);}
 }""",
+    "Activity": """package android.app;
+public class Activity extends android.content.Context {
+    public android.content.Context getApplicationContext(){return new android.content.Context();}
+    public int getTaskId(){return 7;}
+}""",
     "SystemClock": "package android.os; public class SystemClock {public static long elapsedRealtime(){return 1000;}}",
     "Looper": "package android.os; public class Looper { public static Looper getMainLooper(){return null;}}",
     "Handler": """package android.os;
@@ -68,7 +73,14 @@ class TestingProfiles {
 class MediaEventTrace {static void record(String a,String b,String... c){}}
 class RootShell {
     static class Result {int exitCode;String output;boolean completed;}
-    static Result runWithin(String c,long d){throw new AssertionError("unexpected shell");}
+    static boolean allow;
+    static int calls;
+    static Result runWithin(String c,long d){
+        if(!allow || !c.contains(" TS18_HOME_TASK=7 ") || !c.contains(" fullscreen 0 "))
+            throw new AssertionError("unexpected shell or lost HOME task");
+        calls++;
+        Result r=new Result(); r.completed=true; r.output="OK code=FULLSCREEN";return r;
+    }
 }
 class CompactStartupClient {
     static boolean allowed=true;
@@ -132,6 +144,16 @@ public class Harness {
             expect("SPLASH_ADMISSION_DENIED");
             if (RootTaskSession.session.accepted!=1) throw new AssertionError("unexpected extra command");
         } finally {b.destroy();}
+        var helper=new NavigationRootHelper(new android.app.Activity());
+        var installed=NavigationRootHelper.class.getDeclaredField("installedThisProcess");
+        installed.setAccessible(true);installed.set(helper,true);
+        helper.setPresentationEpoch(3);
+        if (!helper.beginOperation(15000,3)) throw new AssertionError("denied current generation");
+        RootShell.allow=true;
+        if(!helper.run("fullscreen",MAPS,"42").success) throw new AssertionError("missing shell dispatch");
+        helper.setPresentationEpoch(4);
+        if(!helper.run("fullscreen",MAPS,"42").code.equals("STALE_PRESENTATION") || RootShell.calls!=1)
+            throw new AssertionError("replayed superseded shell command");
     }
 }
 """
