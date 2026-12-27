@@ -72,7 +72,7 @@ public static void main(String[] args)throws Exception{
  Facade.pkg="com.tw.media";
  var constructor=StartupReadinessCoordinator.class.getDeclaredConstructor(android.content.Context.class);constructor.setAccessible(true);
  var owner=constructor.newInstance(new android.content.Context());engine.setListener(owner::onMediaStateChanged);
- owner.onHomeResumed(new android.app.Activity());int before=Ts18LauncherApplication.prepares;
+ owner.onHomeResumed(new android.app.Activity(),null,null);int before=Ts18LauncherApplication.prepares;
  engine.command("com.tw.media",MediaUserAction.NEXT,results::add);
  engine.onSessionChanged(state(6,""));owner.onTrigger(StartupReadinessPolicy.Trigger.READINESS_CHANGED);
  engine.preparePassive(999); // Defence at the engine boundary even if another caller requests it.
@@ -149,7 +149,7 @@ public static void main(String[] args)throws Exception{
  engine.attach(Facade.pkg);engine.onSessions(false,List.of());
  var recovery=constructor.newInstance(new android.content.Context());engine.setListener(recovery::onMediaStateChanged);
  var home=new android.app.Activity();home.focused=false;
- Ts18LauncherApplication.calls.clear();recovery.onHomeResumed(home);
+ Ts18LauncherApplication.calls.clear();recovery.onHomeResumed(home,null,null);
  check(starts.size()==1,"missing original service request");
  android.os.Handler.advance(419);engine.onStartFailed(Facade.pkg,"browser failed");
  android.os.Handler.advance(29999);

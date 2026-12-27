@@ -40,20 +40,20 @@ class MediaEventTrace {static void record(String a,String b,String... c){}}
 import com.cbkii.ts18launcher.StartupReadinessPolicy.Trigger;
 public class Harness {static int reconciles;static boolean deferred;static void check(boolean b){if(!b)throw new AssertionError();}static void counts(int music,int radio){check(java.util.Collections.frequency(Ts18LauncherApplication.calls,com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC)==music);check(java.util.Collections.frequency(Ts18LauncherApplication.calls,com.cbkii.ts18launcher.media.MediaSourceKey.RADIO)==radio);}
 public static void main(String[] x)throws Exception {var constructor=StartupReadinessCoordinator.class.getDeclaredConstructor(android.content.Context.class);constructor.setAccessible(true);var c=constructor.newInstance(new android.content.Context());
-c.attachNavigationHook(new StartupReadinessCoordinator.NavigationHook(){public boolean ready(){return false;}public boolean busy(){return false;}public void reconcile(){reconciles++;}public void deferAutomaticPresentation(boolean d){deferred=d;}});
-c.onHomeResumed(new android.app.Activity());check(reconciles==1&&!deferred);check(Ts18LauncherApplication.prepares==2);counts(1,1);
+var homeHook=new StartupReadinessCoordinator.NavigationHook(){public boolean ready(){return false;}public boolean busy(){return false;}public void reconcile(){reconciles++;}public void deferAutomaticPresentation(boolean d){deferred=d;}};
+var resumedHome=new android.app.Activity();c.onHomeResumed(resumedHome,homeHook,null);check(reconciles==1&&!deferred);check(Ts18LauncherApplication.prepares==2);counts(1,1);
 c.onTrigger(Trigger.BOOT);check(Ts18LauncherApplication.prepares==2);
 android.os.SystemClock.now=20000;c.onTrigger(Trigger.READINESS_CHANGED);check(Ts18LauncherApplication.prepares==2&&reconciles>=2);
 c.noteExternalNavigation();int before=reconciles;c.onTrigger(Trigger.SESSION_LOST);check(reconciles==before);
-c.onHomePaused();c.onScreenOff();android.os.SystemClock.now=40000;c.onTrigger(Trigger.SCREEN_ON);check(Ts18LauncherApplication.prepares==4&&reconciles==before);
-c.onHomeResumed(new android.app.Activity());check(reconciles>before&&!deferred);
+c.onHomePaused(resumedHome);c.onScreenOff();android.os.SystemClock.now=40000;c.onTrigger(Trigger.SCREEN_ON);check(Ts18LauncherApplication.prepares==4&&reconciles==before);
+c.onHomeResumed(resumedHome,homeHook,null);check(reconciles>before&&!deferred);
 c.onScreenOff();before=reconciles;android.os.SystemClock.now=60000;c.onTrigger(Trigger.SCREEN_ON);check(reconciles>before);
 c.onScreenOff();before=reconciles;android.os.SystemClock.now=80000;c.onTrigger(Trigger.ACC_ON);check(reconciles>before);c.destroy();int count=Ts18LauncherApplication.prepares;c.onTrigger(Trigger.RESTART);check(Ts18LauncherApplication.prepares==count);
-Ts18LauncherApplication.prepares=0;Ts18LauncherApplication.calls.clear();var retry=constructor.newInstance(new android.content.Context());retry.onHomeResumed(new android.app.Activity());check(Ts18LauncherApplication.prepares==2);android.os.Handler.advance(100000);check(Ts18LauncherApplication.prepares==6);counts(3,3);retry.onScreenOff();retry.onTrigger(Trigger.SCREEN_ON);check(Ts18LauncherApplication.prepares==8);retry.onScreenOff();retry.onTrigger(Trigger.SCREEN_ON);check(Ts18LauncherApplication.prepares==10);counts(5,5);Facade.engine=com.cbkii.ts18launcher.media.MediaEngine.LEGACY;retry.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));check(Ts18LauncherApplication.prepares==10&&MediaSourceBootstrapper.warms==1);retry.destroy();Facade.engine=com.cbkii.ts18launcher.media.MediaEngine.DIRECT;android.os.Handler.advance(100000);check(Ts18LauncherApplication.prepares==10&&MediaSourceBootstrapper.warms==1);
-Ts18LauncherApplication.prepares=0;Ts18LauncherApplication.calls.clear();var cold=constructor.newInstance(new android.content.Context());cold.onTrigger(Trigger.RESTART);check(Ts18LauncherApplication.prepares==0);android.os.Handler.advance(749);check(Ts18LauncherApplication.prepares==0);cold.attachNavigationHook(new StartupReadinessCoordinator.NavigationHook(){public boolean ready(){return false;}public boolean busy(){return false;}public void reconcile(){check(Ts18LauncherApplication.prepares==0);}});cold.onHomeResumed(new android.app.Activity());check(Ts18LauncherApplication.prepares==2);cold.destroy();
+Ts18LauncherApplication.prepares=0;Ts18LauncherApplication.calls.clear();var retry=constructor.newInstance(new android.content.Context());retry.onHomeResumed(new android.app.Activity(),null,null);check(Ts18LauncherApplication.prepares==2);android.os.Handler.advance(100000);check(Ts18LauncherApplication.prepares==6);counts(3,3);retry.onScreenOff();retry.onTrigger(Trigger.SCREEN_ON);check(Ts18LauncherApplication.prepares==8);retry.onScreenOff();retry.onTrigger(Trigger.SCREEN_ON);check(Ts18LauncherApplication.prepares==10);counts(5,5);Facade.engine=com.cbkii.ts18launcher.media.MediaEngine.LEGACY;retry.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));check(Ts18LauncherApplication.prepares==10&&MediaSourceBootstrapper.warms==1);retry.destroy();Facade.engine=com.cbkii.ts18launcher.media.MediaEngine.DIRECT;android.os.Handler.advance(100000);check(Ts18LauncherApplication.prepares==10&&MediaSourceBootstrapper.warms==1);
+Ts18LauncherApplication.prepares=0;Ts18LauncherApplication.calls.clear();var cold=constructor.newInstance(new android.content.Context());cold.onTrigger(Trigger.RESTART);check(Ts18LauncherApplication.prepares==0);android.os.Handler.advance(749);check(Ts18LauncherApplication.prepares==0);cold.onHomeResumed(new android.app.Activity(),new StartupReadinessCoordinator.NavigationHook(){public boolean ready(){return false;}public boolean busy(){return false;}public void reconcile(){check(Ts18LauncherApplication.prepares==0);}},null);check(Ts18LauncherApplication.prepares==2);cold.destroy();
 Ts18LauncherApplication.prepares=0;Ts18LauncherApplication.calls.clear();var headless=constructor.newInstance(new android.content.Context());headless.onTrigger(Trigger.RESTART);android.os.Handler.advance(751);check(Ts18LauncherApplication.prepares==2);headless.destroy();
-Ts18LauncherApplication.prepares=0;Ts18LauncherApplication.calls.clear();var observe=constructor.newInstance(new android.content.Context());observe.onHomeResumed(new android.app.Activity());check(Ts18LauncherApplication.prepares==2);Facade.live=true;Facade.actions=0;check(!StartupReadinessCoordinator.ready(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC)));Facade.actions=4;observe.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));Facade.nativeState=6;observe.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));check(Ts18LauncherApplication.prepares==2);counts(1,1);observe.destroy();Facade.live=false;Facade.nativeState=2;
-Facade.pkg="com.tw.media";Facade.unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.NO_SESSION;AuxioPreparationContract.capability=true;var recover=constructor.newInstance(new android.content.Context());recover.attachLoader(new StartupReadinessCoordinator.LoaderUi(){public void render(String s,boolean b){}public void mask(boolean b){}public void hide(){}public boolean canMask(){return true;}});recover.onHomeResumed(new android.app.Activity());check(MaskedSourcePreparation.begins==0);Facade.unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.CONNECTION_FAILED;recover.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));check(MaskedSourcePreparation.begins==1);recover.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));check(MaskedSourcePreparation.begins==1);recover.noteUserInteraction();check(recover.prepareInteractively(new android.app.Activity(),"com.tw.media",android.os.SystemClock.now+3000,r->{}));check(MaskedSourcePreparation.joins==1);MaskedSourcePreparation.last.complete(false);recover.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));check(MaskedSourcePreparation.begins==1);
+Ts18LauncherApplication.prepares=0;Ts18LauncherApplication.calls.clear();var observe=constructor.newInstance(new android.content.Context());observe.onHomeResumed(new android.app.Activity(),null,null);check(Ts18LauncherApplication.prepares==2);Facade.live=true;Facade.actions=0;check(!StartupReadinessCoordinator.ready(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC)));Facade.actions=4;observe.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));Facade.nativeState=6;observe.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));check(Ts18LauncherApplication.prepares==2);counts(1,1);observe.destroy();Facade.live=false;Facade.nativeState=2;
+Facade.pkg="com.tw.media";Facade.unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.NO_SESSION;AuxioPreparationContract.capability=true;var recover=constructor.newInstance(new android.content.Context());recover.onHomeResumed(new android.app.Activity(),null,new StartupReadinessCoordinator.LoaderUi(){public void render(String s,boolean b){}public void mask(boolean b){}public void hide(){}public boolean canMask(){return true;}});check(MaskedSourcePreparation.begins==0);Facade.unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.CONNECTION_FAILED;recover.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));check(MaskedSourcePreparation.begins==1);recover.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));check(MaskedSourcePreparation.begins==1);recover.noteUserInteraction();check(recover.prepareInteractively(new android.app.Activity(),"com.tw.media",android.os.SystemClock.now+3000,r->{}));check(MaskedSourcePreparation.joins==1);MaskedSourcePreparation.last.complete(false);recover.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));check(MaskedSourcePreparation.begins==1);
 var policyField=StartupReadinessCoordinator.class.getDeclaredField("policy");policyField.setAccessible(true);
 var ledger=(StartupReadinessPolicy)policyField.get(recover);
 check(ledger.record(StartupReadinessPolicy.Source.MUSIC).state==StartupReadinessPolicy.State.UNCERTAIN);
@@ -69,7 +69,7 @@ for(boolean layoutFirst:new boolean[]{true,false}){
   boolean measured;public void render(String s,boolean b){}public void mask(boolean b){}
   public void hide(){}public boolean canMask(){return measured;}
  };
- late.attachLoader(loading);late.onHomeResumed(host);
+ late.onHomeResumed(host,null,loading);
  late.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));
  int binds=Ts18LauncherApplication.prepares;
  loading.measured=layoutFirst;host.focused=!layoutFirst;
@@ -96,12 +96,10 @@ for(int scenario=0;scenario<5;scenario++){
   public boolean ready(){return visible;}
   public void reconcile(){}
  };
- priority.attachNavigationHook(nav);
- priority.attachLoader(new StartupReadinessCoordinator.LoaderUi(){
+ priority.onHomeResumed(host,nav,new StartupReadinessCoordinator.LoaderUi(){
   public void render(String s,boolean b){}public void mask(boolean b){}
   public void hide(){}public boolean canMask(){return true;}
  });
- priority.onHomeResumed(host);
  check(Ts18LauncherApplication.prepares==services+2);
  priority.onHomePresentationAvailable(host);
  if(MaskedSourcePreparation.begins!=starts)throw new AssertionError("automatic mask preempted Maps consent");
@@ -109,13 +107,13 @@ for(int scenario=0;scenario<5;scenario++){
  nav.running=scenario==0;
  if(scenario==1)priority.noteUserInteraction();
  if(scenario==2)priority.onScreenOff();
- if(scenario==3)priority.onHomePaused();
+ if(scenario==3)priority.onHomePaused(host);
  priority.onHomePresentationAvailable(host);
  android.os.Handler.advance(615);
  check(MaskedSourcePreparation.begins==starts+(scenario==4?1:0));
  if(scenario==0){
   nav.running=false;nav.visible=true;
-  priority.reportNavigation(true,"ready");
+  priority.reportNavigation(nav,true,"ready");
   check(MaskedSourcePreparation.begins==starts+1);
  }
  priority.destroy();
@@ -128,7 +126,7 @@ var probe=new StartupReadinessCoordinator.LoaderUi(){
  public void render(String s,boolean b){}public void mask(boolean b){}public void hide(){}
  public boolean canMask(){probes++;return true;}
 };
-quiet.attachLoader(probe);quiet.onHomeResumed(new android.app.Activity());
+quiet.onHomeResumed(new android.app.Activity(),null,probe);
 for(int i=0;i<50;i++){
  quiet.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));
  quiet.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.RADIO));
@@ -136,7 +134,43 @@ for(int i=0;i<50;i++){
 if(probe.probes!=0)throw new AssertionError("queried overlay permission for healthy media "+probe.probes+" times");
 quiet.destroy();Facade.live=false;
 int beforeYield=MaskedSourcePreparation.begins;
-var yield=constructor.newInstance(new android.content.Context());Facade.unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.NO_SESSION;yield.attachLoader(new StartupReadinessCoordinator.LoaderUi(){public void render(String s,boolean b){}public void mask(boolean b){}public void hide(){}public boolean canMask(){return true;}});var yieldedHost=new android.app.Activity();yield.onHomeResumed(yieldedHost);yield.noteUserInteraction();yield.onTrigger(Trigger.HOME_RESUME);yield.onTrigger(Trigger.READINESS_CHANGED);Facade.unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.CONNECTION_FAILED;yield.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));yield.onHomePresentationAvailable(yieldedHost);check(MaskedSourcePreparation.begins==beforeYield);yield.destroy();
+var yield=constructor.newInstance(new android.content.Context());Facade.unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.NO_SESSION;var yieldedHost=new android.app.Activity();yield.onHomeResumed(yieldedHost,null,new StartupReadinessCoordinator.LoaderUi(){public void render(String s,boolean b){}public void mask(boolean b){}public void hide(){}public boolean canMask(){return true;}});yield.noteUserInteraction();yield.onTrigger(Trigger.HOME_RESUME);yield.onTrigger(Trigger.READINESS_CHANGED);Facade.unavailable=com.cbkii.ts18launcher.media.MediaSourceState.Availability.CONNECTION_FAILED;yield.onMediaStateChanged(new Facade().state(com.cbkii.ts18launcher.media.MediaSourceKey.MUSIC));yield.onHomePresentationAvailable(yieldedHost);check(MaskedSourcePreparation.begins==beforeYield);yield.destroy();
+{
+ var owners=constructor.newInstance(new android.content.Context());
+ var firstHome=new android.app.Activity();var otherHome=new android.app.Activity();
+ class Nav implements StartupReadinessCoordinator.NavigationHook {
+  int input;
+  public boolean ready(){return true;}
+  public boolean busy(){return false;}
+  public void reconcile(){}
+  public void cancelAutomaticColdStart(String cause){input++;}
+ }
+ class Loader implements StartupReadinessCoordinator.LoaderUi {
+  int hides;
+  public void render(String text,boolean visible){}
+  public void mask(boolean visible){}
+  public void hide(){hides++;}
+ }
+ var firstNav=new Nav();var otherNav=new Nav();var firstUi=new Loader();var otherUi=new Loader();
+ owners.onHomeResumed(firstHome,firstNav,firstUi);
+ owners.onHomeResumed(otherHome,otherNav,otherUi);
+ owners.onHomePaused(firstHome);owners.onHomeDestroyed(firstHome);
+ owners.reportNavigation(firstNav,false,"obsolete");
+ check(owners.isHomeResumed()&&!owners.summary().contains("obsolete"));
+ int oldHides=otherUi.hides;
+ owners.onHomeResumed(otherHome,otherNav,otherUi);
+ check(otherUi.hides==oldHides);
+ owners.noteUserInteraction();check(firstNav.input==0&&otherNav.input==1);
+ owners.onHomePaused(otherHome);check(!owners.isHomeResumed());
+ owners.onHomeDestroyed(otherHome);
+ owners.onHomeResumed(firstHome,firstNav,firstUi);
+ int hides=firstUi.hides;
+ owners.noteUserInteraction();owners.dismissLoader();
+ if(firstNav.input!=1||firstUi.hides!=hides+1) throw new AssertionError("resumed instance lost navigation or loader");
+ owners.onHomeDestroyed(firstHome);owners.noteUserInteraction();
+ check(!owners.isHomeResumed()&&firstNav.input==1);
+ owners.destroy();
+}
 System.out.println("PASS observed failure -> one Auxio alternate method / joins explicit Play / user yield / late actions / live readiness loss / Maps first at process creation / bounded missing-host grace / bounded retries / wake rearm / independent background sources / no legacy construction / late boot / task yield / wake / destruction");}}
 '''}
         with tempfile.TemporaryDirectory() as tmp:

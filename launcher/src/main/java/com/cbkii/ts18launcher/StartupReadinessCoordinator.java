@@ -349,11 +349,20 @@ final class StartupReadinessCoordinator {
             Ts18LauncherApplication.mediaSources(context).warm(pkg);
     }
     void onExplicitSource(String pkg) { if (staging != null && !staging.serves(pkg)) staging.cancel(); }
-    void attachNavigationHook(NavigationHook hook) { navigation = hook; }
-    void detachNavigationHook(NavigationHook hook) { if (navigation == hook) navigation = null; }
-    void onHomeResumed(Activity activity) {
-        boolean newHomeResume = !homeResumed || homeHost.get() != activity;
-        homeHost = new java.lang.ref.WeakReference<>(activity);
+    // Android can briefly keep two HOME Activities. The resumed one owns the
+    // controller and mask as a pair. A late pause or destroy must not unbind it.
+    void onHomeResumed(Activity activity, NavigationHook hook, LoaderUi ui) {
+        if (destroyed) return;
+        boolean changed = homeHost.get() != activity || navigation != hook || loaderUi != ui;
+        boolean newHomeResume = !homeResumed || changed;
+        if (changed) {
+            detachHome();
+            homeHost = new java.lang.ref.WeakReference<>(activity);
+            navigation = hook;
+            loaderUi = ui;
+            if (loaderUi != null) loaderUi.hide();
+            navigationBoundary = "not observed";
+        }
         if (newHomeResume && staging == null && !internalHomePause) yielded = false;
         internalHomePause = false;
         homeResumed = true;
@@ -365,10 +374,25 @@ final class StartupReadinessCoordinator {
         mapGraceUsed = false;
         waitingForMap = false;
     }
-    void onHomePaused() {
+    boolean isHomeResumed() { return homeResumed; }
+    void onHomePaused(Activity host) {
+        if (homeHost.get() != host) return;
         resetMapGrace();
         internalHomePause = staging != null;
         homeResumed = false;
+    }
+    void onHomeDestroyed(Activity host) {
+        if (homeHost.get() == host) detachHome();
+    }
+    private void detachHome() {
+        homeResumed = false;
+        internalHomePause = false;
+        homeHost.clear();
+        resetMapGrace();
+        if (staging != null) staging.cancel();
+        if (loaderUi != null) loaderUi.hide();
+        loaderUi = null;
+        navigation = null;
     }
     // A refused browser connection can precede either first layout or window focus.
     // Neither transition publishes another media state. Reconsider only the current
@@ -403,7 +427,8 @@ final class StartupReadinessCoordinator {
         if (staging != null) staging.cancel();
         if (navigation != null) navigation.cancelAutomaticColdStart(cause);
     }
-    void reportNavigation(boolean success, String boundary) {
+    void reportNavigation(NavigationHook owner, boolean success, String boundary) {
+        if (destroyed || owner == null || navigation != owner) return;
         navigationBoundary = boundary;
         if (success) StartupTimeline.mark("nav.window.verified", boundary);
         // Navigation reports from inside its own transition. Re-check the live
@@ -419,11 +444,6 @@ final class StartupReadinessCoordinator {
                 + " / " + Ts18LauncherApplication.mediaFacade(context).state(MediaSourceKey.RADIO).availability;
     }
     Mode mode() { return Mode.AUTOMATIC_FALLBACK; }
-    void attachLoader(LoaderUi ui) {
-        loaderUi = ui;
-        if (ui != null) { ui.hide(); main.post(this::tryAutomaticMusicRecovery); }
-    }
-    void detachLoader(LoaderUi ui) { if (ui != null && loaderUi == ui) { if (staging != null) staging.cancel(); ui.hide(); loaderUi = null; } }
     boolean dismissLoader() { if (staging != null) { staging.cancel(); return true; } if (loaderUi != null) loaderUi.hide(); return false; }
-    void destroy() { if (staging != null) staging.cancel(); destroyed = true; homeHost.clear(); navigation = null; main.removeCallbacksAndMessages(null); }
+    void destroy() { destroyed = true; detachHome(); main.removeCallbacksAndMessages(null); }
 }

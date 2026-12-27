@@ -24,7 +24,6 @@ public final class Ts18LauncherApplication extends Application
         implements Application.ActivityLifecycleCallbacks {
     private static final long STORAGE_WARM_DEBOUNCE_MS = 1500L;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private boolean launcherResumed;
     private boolean receiverRegistered;
     private long lastStorageWarmMs;
     private MediaSourceBootstrapper mediaBootstrapper;
@@ -110,7 +109,8 @@ public final class Ts18LauncherApplication extends Application
                 StartupReadinessCoordinator.get(Ts18LauncherApplication.this).onScreenOff(); return;
             }
             MediaNotificationAccessBootstrapper.ensureConnected(Ts18LauncherApplication.this);
-            ProcessMediaSessionMonitor.setVisible(Ts18LauncherApplication.this, launcherResumed);
+            ProcessMediaSessionMonitor.setVisible(Ts18LauncherApplication.this,
+                    StartupReadinessCoordinator.get(Ts18LauncherApplication.this).isHomeResumed());
             // Screen-on is a wake observation only; it is never treated as verified ACC-on.
             StartupReadinessCoordinator.get(Ts18LauncherApplication.this)
                     .onTrigger(StartupReadinessPolicy.Trigger.SCREEN_ON);
@@ -231,16 +231,12 @@ public final class Ts18LauncherApplication extends Application
 
     @Override public void onActivityResumed(Activity activity) {
         if (!isLauncher(activity)) return;
-        launcherResumed = true;
-        StartupReadinessCoordinator.get(this).onHomeResumed(activity);
-        ProcessMediaSessionMonitor.refresh(this);
         MediaEventTrace.record("home", "resumed");
     }
 
     @Override public void onActivityPaused(Activity activity) {
         if (!isLauncher(activity)) return;
-        launcherResumed = false;
-        StartupReadinessCoordinator.get(this).onHomePaused();
+        StartupReadinessCoordinator.get(this).onHomePaused(activity);
         MediaEventTrace.record("home", "paused");
     }
 

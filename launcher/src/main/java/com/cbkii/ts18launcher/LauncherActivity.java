@@ -76,6 +76,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     private AppDrawerPanel appDrawerPanel;
     private AppearanceController appearanceController;
     private MediaSourceBootstrapper mediaBootstrapper;
+    private boolean homeStarted;
     private StartupReadinessCoordinator.NavigationHook startupHook;
     private StartupReadinessLoader readinessLoader;
     private StartupReadinessCoordinator.LoaderUi loaderUi;
@@ -124,7 +125,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         navigationWindowController.setExplicitNavigationListener(() ->
                 StartupReadinessCoordinator.get(this).noteExternalNavigation("navigation-request"));
         navigationWindowController.setStartupListener((ready, boundary) ->
-                StartupReadinessCoordinator.get(this).reportNavigation(ready, boundary));
+                StartupReadinessCoordinator.get(this).reportNavigation(startupHook, ready, boundary));
         startupHook = new StartupReadinessCoordinator.NavigationHook() {
             @Override public void refreshEvidence() { navigationWindowController.reconcileStartupEvidence(); }
             @Override public void watchEvidence() { navigationWindowController.watchStartupEvidence(); }
@@ -147,7 +148,6 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
                 navigationWindowController.restorePresentationAfterStaging();
             }
         };
-        StartupReadinessCoordinator.get(this).attachNavigationHook(startupHook);
 
         buildRail();
         buildRadioPanel();
@@ -176,7 +176,6 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
                         android.widget.Toast.LENGTH_LONG).show();
             }
         };
-        StartupReadinessCoordinator.get(this).attachLoader(loaderUi);
         updateMediaPresentation();
         root.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
                 scheduleGeometry());
@@ -238,8 +237,12 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     @Override protected void onResume() {
         super.onResume();
         if (root == null) return;
-        ProcessMediaSessionMonitor.refresh(this);
-        mediaFacade().refresh();
+        // onResume may run again without onStart after another HOME owned the process.
+        MediaFeatureFacade facade = mediaFacade();
+        facade.setStateListener(mediaObserver);
+        ProcessMediaSessionMonitor.setVisible(this, true);
+        StartupReadinessCoordinator.get(this).onHomeResumed(this, startupHook, loaderUi);
+        facade.refresh();
         scheduleMediaReadiness();
     }
 
@@ -285,6 +288,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
 
     @Override protected void onStart() {
         super.onStart();
+        homeStarted = true;
         AppCatalog.get(this).subscribe(catalogChanged);
         reconcileMediaConfiguration();
         mediaSelection.restorePreference(LauncherPrefs.lastSource(this));
@@ -292,16 +296,9 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         processSnapshotAuthoritative = false;
         genericSnapshot = emptyMediaSnapshot(); radioSnapshot = emptyMediaSnapshot();
         ProcessMediaSessionMonitor.addObserver(this, this);
-        ProcessMediaSessionMonitor.setVisible(this, true);
         MediaNotificationAccessBootstrapper.ensureConnected(this);
         MediaListenerService.addObserver(this);
-        ProcessMediaSessionMonitor.refresh(this);
         MediaListenerService.refreshActiveSessions();
-        // A source served by the direct engine reports through the facade, never through the
-        // legacy observers above.
-        MediaFeatureFacade facade = mediaFacade();
-        facade.setStateListener(mediaObserver);
-        facade.refresh();
         applyRailConfiguration();
         scheduleMediaReadiness();
         root.post(this::updateNavigationSurface);
@@ -314,6 +311,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     }
 
     @Override protected void onStop() {
+        homeStarted = false;
         if (root == null) { super.onStop(); return; }
         AppCatalog.get(this).unsubscribe(catalogChanged);
         appearanceController.stop();
@@ -362,9 +360,8 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
 
     @Override protected void onDestroy() {
         if (mediaCommandToast != null) mediaCommandToast.cancel();
-        StartupReadinessCoordinator.get(this).detachLoader(loaderUi);
+        StartupReadinessCoordinator.get(this).onHomeDestroyed(this);
         if (readinessLoader != null) readinessLoader.destroy();
-        StartupReadinessCoordinator.get(this).detachNavigationHook(startupHook);
         if (root != null) root.removeCallbacks(geometryUpdate);
         mediaRefreshHandler.removeCallbacksAndMessages(null);
         if (appDrawerPanel != null) appDrawerPanel.destroy();
@@ -751,7 +748,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     private void updateNavigationSurface() { updateNavigationSurface(false); }
 
     private void updateNavigationSurface(boolean explicitHome) {
-        if (isFinishing()) return;
+        if (!homeStarted || isFinishing() || isDestroyed()) return;
         nativeNavigationPanel.setVisibility(View.VISIBLE);
         if (appDrawerPanel != null && appDrawerPanel.isOpen()) {
             navigationWindowController.onLauncherOverlayOpened();
