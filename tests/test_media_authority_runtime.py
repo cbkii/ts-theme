@@ -115,7 +115,7 @@ static void membership(MediaController... c){Context.manager.active=List.of(c);i
 public static void main(String[] args)throws Exception {
 ProcessMediaSessionMonitor monitor=new ProcessMediaSessionMonitor(context,worker);var owner=ProcessMediaSessionMonitor.class.getDeclaredField("instance");owner.setAccessible(true);owner.set(null,monitor);
 view=new MediaMetadataView(context);
-ProcessMediaSessionMonitor.Observer observer=(m,r,available)->{effective=mergeSessionSnapshot(m,new MediaListenerService.Snapshot("A","STALE","",3,2,"old"),available);view.setSnapshot(effective,"music");activity.updatePlaybackButton(button,effective,"Music");publications++;};
+ProcessMediaSessionMonitor.Observer observer=(m,r,available)->{effective=mergeSessionSnapshot(m,new MediaListenerService.Snapshot("A","STALE","",3,2,"old"),available);view.setSnapshot(effective,"music","","");activity.updatePlaybackButton(button,effective,"Music");publications++;};
 MediaController a=new MediaController("A",1);a.track("a","Track A",1,3);Context.manager.active=List.of(a);
 ProcessMediaSessionMonitor.addObserver(context,observer);pump();check(title().equals("Track A"),"initial process -> effective UI");check(ProcessMediaSessionMonitor.selectedController("A")==a,"wrong callback/transport owner");long generation=effective.observationGeneration;
 // Raw current-item publication uses a URI identity before rich Song hydration.

@@ -19,6 +19,21 @@ public class MediaTickerPolicyTest {
         assertEquals("The Breeders", display.secondary);
     }
 
+    @Test public void pairedAuxioCanPlayATrackNamedMusic() {
+        MediaTickerPolicy.Display song = MediaTickerPolicy.resolve(
+                "Music", "Artist", "Auxio", MediaSelection.MUSIC, "com.tw.media", "", "uid-1");
+        assertEquals("Music", song.primary);
+        assertEquals("Artist", song.secondary);
+        for (String unverified : new String[] {"", "queue:3"}) {
+            assertEquals("Artist", MediaTickerPolicy.resolve(
+                    "Music", "Artist", "Auxio", MediaSelection.MUSIC, "com.tw.media", "", unverified).primary);
+        }
+        assertEquals("Artist", MediaTickerPolicy.resolve(
+                "Music", "Artist", "Other", MediaSelection.MUSIC, "com.example.other", "", "uid-1").primary);
+        assertEquals("", MediaTickerPolicy.resolve(
+                "Music", "Auxio", "Auxio", MediaSelection.MUSIC, "com.tw.media", "", "uid-1").primary);
+    }
+
     @Test public void emptySnapshotStaysEmptyInsteadOfShowingAppName() {
         MediaTickerPolicy.Display display = MediaTickerPolicy.resolve(
                 "", "", "Auxio", MediaSelection.MUSIC);

@@ -40,7 +40,7 @@ class RadioProvider {static String resolvePackage(Object c){return "radio";}}
 class MediaCommandPolicy {static boolean usesPauseAction(int s){return s==3||s==6||s==8;}}
 class MediaPlaybackPresentation {static int icon(int s){return 10+s;}static int description(int s){return 20+s;}}
 class R {static class drawable{static int ic_media_connecting=1,ic_play=2,ic_media_unavailable=3;}static class string{static int media_source_radio,media_source_music,media_play_available=56,media_play_requested=57;}}
-class Metadata {void setSnapshot(Object s,String source){}String status="";void setStatus(String p,String s){status=p;}}
+class Metadata {String status="";int submissions;void setSnapshot(Object s,String source,String p,String detail){submissions++;status=p;}}
 public class Harness {
 MediaListenerService.Snapshot radioSnapshot=new MediaListenerService.Snapshot(),genericSnapshot=new MediaListenerService.Snapshot();
 MediaListenerService.Snapshot emptyMediaSnapshot(){return new MediaListenerService.Snapshot();}
@@ -59,6 +59,7 @@ h.directFailureText="";h.applyDirectSourcePresentation();check(!h.mediaText.stat
 h.facade.music.available=true;h.applyDirectSourcePresentation();check(h.mediaText.status.isEmpty());
 var x=new Harness();
 x.updateLabels();x.updateLabels();
+if(x.mediaText.submissions!=2)throw new AssertionError("rendered a source separately from its status");
 if(x.playPause.writes!=1||x.mediaPrevious.enables!=0||x.playPause.enables!=0)
  throw new AssertionError("unavailable direct controls temporarily enabled or repainted");
 check(MediaListenerService.accessChecks==0);

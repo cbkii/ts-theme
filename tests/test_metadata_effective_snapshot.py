@@ -45,7 +45,9 @@ class R{static class dimen{static int ui_metadata_padding_horizontal,driver_gap,
 class AutomotiveUi{static int dimen(android.content.Context c,int n){return 1;}static int color(android.content.Context c,int n){return 1;}}
 class MediaSelection{static String MUSIC="music",RADIO="radio";}
 class MediaListenerService {interface Observer {void onMediaStateChanged(Snapshot m,Snapshot r);}static void addObserver(Observer o){}static void removeObserver(Observer o){}
-static class Snapshot {int queueId;String trackIdentity(){return packageName+":"+title+":"+queueId;}String packageName,title,artist;Snapshot(String p,String t,String a){packageName=p;title=t;artist=a;}Snapshot(String p,String t,String a,boolean playing){this(p,t,a);}}}
+static class Snapshot {long queueItemId,observationGeneration;String mediaId="";Object sessionIdentity;boolean itemVerified;
+String trackIdentity(){return packageName+":"+mediaId+":"+queueItemId+":"+observationGeneration;}
+String packageName,title,artist;Snapshot(String p,String t,String a){packageName=p;title=t;artist=a;}Snapshot(String p,String t,String a,boolean playing){this(p,t,a);}}}
 class AppResolver{static int labels;static String labelFor(android.content.Context c,String p,String f){labels++;return p.equals("com.tw.media")?"Auxio":"NavRadio+";}}
 class RadioProvider{static String resolvePackage(android.content.Context c){return "com.navimods.radio";}}
 class LauncherPrefs {static String lastSource(android.content.Context c){return "music";}static String KEY_MUSIC="music";static String lastMusicPackage(android.content.Context c){return "com.tw.media";}
@@ -55,7 +57,7 @@ static String packageFor(android.content.Context c,String k){return "com.tw.medi
 public class Harness{static String primary(MediaMetadataView v)throws Exception{java.lang.reflect.Field f=MediaMetadataView.class.getDeclaredField("primary");f.setAccessible(true);return ((android.widget.TextView)f.get(v)).text;}
 static void check(boolean b){if(!b)throw new AssertionError("effective ticker pipeline");}
 static void feed(MediaMetadataView v,MediaListenerService.Snapshot s,String source)throws Exception{
-v.setSnapshot(s,source);}
+v.setSnapshot(s,source,"","");}
 public static void main(String[] a)throws Exception{
 MediaMetadataView v=new MediaMetadataView(new android.content.Context());
 feed(v,new MediaListenerService.Snapshot("com.tw.media","Track","Artist"),"music");check(primary(v).equals("Track"));
@@ -66,18 +68,35 @@ feed(v,next,"music");
 if(SlowMarqueeTextView.schedules!=before+1)throw new AssertionError("changed title scheduled twice");
 if(MetadataFadeRow.redraws!=masks+2)throw new AssertionError("both metadata masks must follow new text");
 masks=MetadataFadeRow.redraws;
-feed(v,next,"music");
+int beforeLabels=AppResolver.labels;
+for(int i=0;i<100;i++)feed(v,new MediaListenerService.Snapshot("com.tw.media","Next","Another",i%2==0),"music");
+if(AppResolver.labels!=beforeLabels)throw new AssertionError("reformatted "+(AppResolver.labels-beforeLabels)+" unchanged rows");
 check(SlowMarqueeTextView.schedules==before+1&&MetadataFadeRow.redraws==masks);
-next.queueId++;
+next=new MediaListenerService.Snapshot("com.tw.media","Next","Another");
+next.queueItemId++;
 feed(v,next,"music");
 check(SlowMarqueeTextView.schedules==before+2&&MetadataFadeRow.redraws==masks);
 feed(v,new MediaListenerService.Snapshot("com.tw.media","Track","Artist"),"music");
 check(RadioMetadataResolver.reads==0);
+var song=new MediaListenerService.Snapshot("com.tw.media","Music","Artist");
+song.mediaId="track-11";song.itemVerified=true;
+feed(v,song,"music");if(!primary(v).equals("Music"))throw new AssertionError("verified Auxio song lost its title");
+for(String absent:new String[]{"","queue:19"}) {
+ var unknown=new MediaListenerService.Snapshot("com.tw.media","Music","Artist");
+ unknown.mediaId=absent;unknown.itemVerified=true;feed(v,unknown,"music");check(primary(v).equals("Artist"));
+}
+var unverified=new MediaListenerService.Snapshot("com.tw.media","Music","Artist");
+unverified.mediaId="track-11";feed(v,unverified,"music");check(primary(v).equals("Artist"));
+feed(v,new MediaListenerService.Snapshot("com.tw.media","Track","Artist"),"music");
 int labels=AppResolver.labels;
-v.setStatus("Unavailable","Retry");check(primary(v).equals("Unavailable")&&AppResolver.labels==labels);
-v.setStatus("","");check(primary(v).equals("Track"));
+var available=new MediaListenerService.Snapshot("com.tw.media","Track","Artist");
+v.setSnapshot(available,"music","Unavailable","Retry");check(primary(v).equals("Unavailable")&&AppResolver.labels==labels);
+feed(v,available,"music");check(primary(v).equals("Track"));
 feed(v,new MediaListenerService.Snapshot("com.navimods.radio","Radio","FM"),"radio");check(primary(v).equals("FM"));
 check(RadioMetadataResolver.started);
+int lookup=RadioMetadataResolver.reads;
+for (int i=0;i<50;i++)feed(v,new MediaListenerService.Snapshot("com.navimods.radio","Radio","FM"),"radio");
+if(RadioMetadataResolver.reads!=lookup)throw new AssertionError("repeated station lookup");
 v.windowVisibility=8;v.onWindowVisibilityChanged(8);check(!RadioMetadataResolver.started);
 int reads=RadioMetadataResolver.reads;
 for(int i=0;i<30;i++) feed(v,new MediaListenerService.Snapshot("com.navimods.radio","Station "+i,""),"radio");

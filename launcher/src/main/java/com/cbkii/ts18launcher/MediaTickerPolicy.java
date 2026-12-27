@@ -30,7 +30,16 @@ final class MediaTickerPolicy {
     }
 
     static Display resolve(String title, String artist, String appLabel, String selectedSource,
-                           String packageName, String radioFrequency) {
+                           String packageName, String radioFrequency, String verifiedId) {
+        // Auxio publishes an explicit title, artist and stable id even when a real
+        // track is called “Music”. A queue index alone supplies no such evidence.
+        if (MediaSelection.MUSIC.equals(selectedSource) && "com.tw.media".equals(packageName)
+                && verifiedId != null && !verifiedId.isEmpty() && !verifiedId.startsWith("queue:")
+                && "Music".equalsIgnoreCase(clean(title)) && !clean(artist).isEmpty()
+                && !clean(artist).equalsIgnoreCase(clean(appLabel))
+                && !clean(artist).equalsIgnoreCase(clean(title))) {
+            return new Display(title, artist);
+        }
         Display normal = resolve(title, artist, appLabel, selectedSource);
         if (MediaSelection.RADIO.equals(selectedSource)) {
             return new Display(join(normal.primary, radioFrequency, normal.secondary), "");

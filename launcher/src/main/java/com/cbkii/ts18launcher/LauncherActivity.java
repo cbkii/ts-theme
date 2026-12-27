@@ -823,8 +823,6 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         if (LauncherPrefs.MEDIA_MODE_PREFER_MUSIC.equals(LauncherPrefs.mediaMode(this))
                 && !configuredMusicPackage().equals(genericSnapshot.packageName))
             genericSnapshot = emptyMediaSnapshot();
-        boolean tickerRadio = MediaSelection.RADIO.equals(mediaSelection.displayed());
-        mediaText.setSnapshot(tickerRadio ? radioSnapshot : genericSnapshot, mediaSelection.displayed());
         // Render each control once from its owning engine. Enabling legacy
         // controls first would briefly re-enable unavailable direct commands.
         MediaFeatureFacade facade = mediaFacade();
@@ -895,7 +893,8 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
                 statusDetail = "";
             }
         }
-        mediaText.setStatus(status, statusDetail);
+        mediaText.setSnapshot(displayedKey == MediaSourceKey.RADIO ? radioSnapshot : genericSnapshot,
+                mediaSelection.displayed(), status, statusDetail);
     }
 
     private void updatePlaybackButton(ImageButton button, MediaListenerService.Snapshot snapshot, String source) {

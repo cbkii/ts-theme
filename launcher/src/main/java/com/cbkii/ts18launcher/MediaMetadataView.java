@@ -10,9 +10,9 @@ import android.widget.TextView;
 /**
  * Two-level glanceable now-playing metadata.
  *
- * Renders source-owned metadata and the explicitly scoped offline NavRadio frequency fallback. Launcher command
- * status, readiness messages and app labels are diagnostics, not now-playing metadata, and therefore
- * never replace the ticker contents.
+ * One submission carries the reconciled source and either the item or the
+ * reason the source cannot play. Visibility and offline radio updates may
+ * refresh the row independently of transport callbacks.
  */
 final class MediaMetadataView extends LinearLayout {
     private final SlowMarqueeTextView primary;
@@ -58,11 +58,28 @@ final class MediaMetadataView extends LinearLayout {
         radioResolver = new RadioMetadataResolver(context, this::refreshVisibleMetadata);
     }
 
-    /** The Activity supplies the same reconciled source used by transport icons. */
-    void setSnapshot(MediaListenerService.Snapshot snapshot, String selected) {
+    void setSnapshot(MediaListenerService.Snapshot snapshot, String selected,
+                     String primaryText, String secondaryText) {
+        String nextPrimary = primaryText == null || primaryText.trim().isEmpty() ? null : primaryText.trim();
+        String nextSecondary = nextPrimary == null || secondaryText == null ? "" : secondaryText.trim();
+        boolean unchanged = selectedSource.equals(selected)
+                && java.util.Objects.equals(nextPrimary, statusPrimary) && nextSecondary.equals(statusSecondary)
+                && (nextPrimary != null || sameItem(currentSnapshot, snapshot));
         currentSnapshot = snapshot;
         selectedSource = selected;
-        refreshVisibleMetadata();
+        statusPrimary = nextPrimary;
+        statusSecondary = nextSecondary;
+        if (!unchanged) refreshVisibleMetadata();
+    }
+
+    // Playback, actions and observation time do not affect the row. A new
+    // queue item with the same text must still restart the marquee hold.
+    private static boolean sameItem(MediaListenerService.Snapshot a, MediaListenerService.Snapshot b) {
+        return a == b || a != null && b != null
+                && a.observationGeneration == b.observationGeneration && a.queueItemId == b.queueItemId
+                && a.itemVerified == b.itemVerified && a.packageName.equals(b.packageName)
+                && a.mediaId.equals(b.mediaId) && java.util.Objects.equals(a.sessionIdentity, b.sessionIdentity)
+                && a.title.equals(b.title) && a.artist.equals(b.artist);
     }
 
     void applyAppearance() {
@@ -70,19 +87,6 @@ final class MediaMetadataView extends LinearLayout {
         secondary.setTextColor(AutomotiveUi.color(getContext(), R.color.ui_text_secondary));
         primaryRow.invalidate();
         secondaryRow.invalidate();
-    }
-
-    /**
-     * Truthful state of a source that has nothing to play from: shown instead of metadata until
-     * cleared. Passing a null or empty primary clears it. Identical repeats do not re-render.
-     */
-    void setStatus(String primaryText, String secondaryText) {
-        String nextPrimary = primaryText == null || primaryText.trim().isEmpty() ? null : primaryText.trim();
-        String nextSecondary = nextPrimary == null || secondaryText == null ? "" : secondaryText.trim();
-        if (java.util.Objects.equals(nextPrimary, statusPrimary) && nextSecondary.equals(statusSecondary)) return;
-        statusPrimary = nextPrimary;
-        statusSecondary = nextSecondary;
-        refreshVisibleMetadata();
     }
 
     private void renderSnapshot(MediaListenerService.Snapshot snapshot) {
@@ -99,7 +103,8 @@ final class MediaMetadataView extends LinearLayout {
                 appLabel,
                 selected,
                 snapshot == null ? "" : snapshot.packageName,
-                radio ? radioResolver.frequency(snapshot) : "");
+                radio ? radioResolver.frequency(snapshot) : "",
+                snapshot != null && snapshot.itemVerified ? snapshot.mediaId : "");
 
         if (radio != primaryCentered) {
             primaryCentered = radio;
