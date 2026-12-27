@@ -73,7 +73,7 @@ final class RootShell {
             // Final admission after setup and tracing. The worker owns an admitted command
             // from here; no UI thread ever waits for process creation or shell completion.
             if (admission != null && !admission.getAsBoolean())
-                return new Result(true, -1, "FAIL code=STALE_PRESENTATION");
+                return traced(command, new Result(true, -1, "FAIL code=STALE_PRESENTATION"));
             process = builder.start();
 
             final Process drainingProcess = process;

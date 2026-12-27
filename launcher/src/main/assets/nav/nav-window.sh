@@ -650,6 +650,9 @@ automatic_receipt_current() {
   read -r consent_uptime _ < /proc/uptime || return 1
   case "$consent_uptime" in *.[0-9][0-9]) ;; *) return 1;; esac
   consent_cs=${consent_uptime%.*}${consent_uptime#*.}
+  # Avoid octal shell arithmetic for e.g. 0.08 seconds.
+  while [ "${consent_cs#0}" != "$consent_cs" ]; do consent_cs=${consent_cs#0}; done
+  consent_cs=${consent_cs:-0}
   # /proc/uptime truncates to centiseconds. Use the upper bound of that interval.
   [ "$((consent_cs * 10 + 9))" -lt "$TS18_CONSENT_UNTIL_MS" ]
 }

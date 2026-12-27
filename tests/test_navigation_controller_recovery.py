@@ -181,6 +181,7 @@ static void recoveryEdge(String edge) {
  case "timeout-back":
    c=start(p);android.view.View.drain();
    RawFreeformTaskBackend.delayed=true;c.restorePresentationAfterStaging();
+   check(RawFreeformTaskBackend.held!=null,"missing maintenance callback before timeout");
    android.os.SystemClock.now=RawFreeformTaskBackend.deadline-500;
    long receipt=android.os.SystemClock.now;
    CompactStartupClient.back(42);

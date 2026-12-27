@@ -256,8 +256,8 @@ class NavigationLifecycleTest(unittest.TestCase):
                 if 'caller_home' in overrides:
                     env['TS18_HOME_TASK'] = str(overrides['caller_home'])
                 if consent_seconds is not None:
-                    now = int(float(Path('/proc/uptime').read_text().split()[0]))
-                    env['TS18_CONSENT_UNTIL_MS'] = str((now + consent_seconds) * 1000)
+                    now_ms = int(float(Path('/proc/uptime').read_text().split()[0]) * 1000)
+                    env['TS18_CONSENT_UNTIL_MS'] = str(now_ms + consent_seconds * 1000)
                 else:
                     env.pop('TS18_CONSENT_UNTIL_MS', None)
                 return subprocess.run(['/bin/sh', str(script), *args], capture_output=True, text=True,
@@ -301,6 +301,17 @@ class NavigationLifecycleTest(unittest.TestCase):
         result, state = self.run_helper(args, cold_policy='deny')
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual(0, state['start_dispatches'])
+
+    def test_automatic_receipt_is_decimal_and_conservative_at_boot(self):
+        code = HELPER.read_text().split('automatic_receipt_current() {', 1)[1].split('\n}', 1)[0]
+        code = code.replace('read -r consent_uptime _ < /proc/uptime', 'consent_uptime=$1')
+        script = 'COLD_POLICY=automatic; TS18_CONSENT_UNTIL_MS=$2; check_receipt() {' + code + '\n}\ncheck_receipt "$1"'
+        for uptime, upper in [('0.00', 9), ('0.08', 89), ('0.09', 99), ('12.34', 12349)]:
+            for deadline, expected in [(upper, 1), (upper + 1, 0)]:
+                with self.subTest(uptime=uptime, deadline=deadline):
+                    result = subprocess.run(['/bin/sh', '-c', script, 'test', uptime, str(deadline)],
+                                            capture_output=True, text=True, timeout=2)
+                    self.assertEqual(expected, result.returncode, result.stderr)
 
     def test_expired_or_missing_consent_refuses_cold_dispatch_without_journal(self):
         args = ['present-native', '0', 'app.organicmaps.incar',

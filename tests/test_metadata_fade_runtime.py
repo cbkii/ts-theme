@@ -17,12 +17,16 @@ class MetadataFadeRuntime(unittest.TestCase):
             "android/content/Context.java": "public class Context {}",
             "android/graphics/Shader.java": "public class Shader {public enum TileMode {CLAMP}}",
             "android/graphics/LinearGradient.java": """public class LinearGradient extends Shader {
-                public LinearGradient(float x,float y,float r,float b,int a,int z,TileMode m) {} }""",
+                public LinearGradient(float x,float y,float r,float b,int a,int z,TileMode m) {
+                    if(x!=92||y!=0||r!=120||b!=0||a!=0||z!=0xff000000||m!=TileMode.CLAMP)
+                        throw new AssertionError("wrong trailing gradient");
+                } }""",
             "android/graphics/Paint.java": """public class Paint {
-                int alpha=255;public void setShader(Shader s){}public void setAlpha(int n){alpha=n;}}""",
+                int alpha=255;Shader shader;public void setShader(Shader s){shader=s;}public void setAlpha(int n){alpha=n;}}""",
             "android/graphics/Canvas.java": """public class Canvas {public int mask;
                 public void drawRect(float l,float t,float r,float b,Paint p){
                     if(l!=92||r!=120||t!=0||b!=44)throw new AssertionError("mask outside trailing edge");
+                    if(!(p.shader instanceof LinearGradient))throw new AssertionError("missing fade shader");
                     mask=p.alpha;}}""",
             "android/view/View.java": """public class View {
                 public static final int VISIBLE=0,IMPORTANT_FOR_ACCESSIBILITY_NO=2;

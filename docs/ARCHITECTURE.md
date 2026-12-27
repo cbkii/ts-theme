@@ -24,7 +24,7 @@ Cold Play waits for the owning session's transport capabilities within the origi
 
 N2 remains primary. Broker task ownership and actual top Activity are distinct. Permission/settings and bootstrap Activities retain their task; failed observations do not authorise relaunch. The shell compatibility path remains because its cold-start claims and Android10 fullscreen delivery responsibilities are not interchangeable with a mode change. Geometry verification does not claim pixels or touch.
 
-N3 is retired. The launcher no longer contains a private display host, Binder protocol or client. Existing API29 evidence is view-only without input forwarding; it does not justify replacing N2.
+N3 is retired. The N3 private display host and its Binder protocol and client have been removed. Existing API29 evidence is view-only without input forwarding; it does not justify replacing N2.
 
 Private-contract evidence and isolated NavRadio limitations: [review](PRIVATE_CONTRACT_REVIEW_2026-11-12.md). Original research and authorised phases: [implementation plan](TS-THEME_IMPLEMENTATION_PLAN_2026-11-12.md). Physical acceptance: [consolidated playbook](CONSOLIDATED_TESTING_PLAYBOOK.md).
 

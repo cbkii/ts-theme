@@ -87,7 +87,10 @@ final class MaskedSourcePreparation {
                 : home.getString(R.string.startup_radio_preparing), true);
         loader.mask(true);
         loader.whenMaskDrawn(() -> {
-            if (ended || !loader.ownsMask() || !loader.canMask()) { finish(false); return; }
+            String drawnTitle = StartupMaskFocus.activeTitle;
+            if (ended || !loader.ownsMask() || !loader.canMask() || !StartupMaskFocus.validTitle(drawnTitle)) {
+                finish(false); return;
+            }
             if (passiveYielded()) { deferPassiveAdmission(); return; }
             // Browser recovery may finish while the mask is drawing. Do not move a
             // task just to prepare a session that can already serve the dashboard.
@@ -117,13 +120,15 @@ final class MaskedSourcePreparation {
                     if (parked == null || !parked.success) { postLaunchFailed(); return; }
                     mapParked = true;
                 } else if (!homeComponent(before.component)) { postLaunchFailed(); return; }
-                if (ended || cancelRequested || !StartupMaskFocus.validTitle(StartupMaskFocus.activeTitle)) {
+                if (ended || cancelRequested || !drawnTitle.equals(StartupMaskFocus.activeTitle)) {
                     postLaunchFailed(); return;
                 }
                 if (passiveYielded()) { main.post(this::deferPassiveAdmission); return; }
                 NavigationRootHelper helper = new NavigationRootHelper(home);
                 helper.setDeadline(deadline);
+                // Check the volatile attachment token without reading Views on the worker.
                 helper.setSourceAdmission(() -> !ended && !cancelRequested && !passiveYielded()
+                        && drawnTitle.equals(StartupMaskFocus.activeTitle)
                         && SystemClock.elapsedRealtime() < deadline);
                 NavigationHelperResult launch = helper.run("startup-source", pkg, launchEntry,
                         home.getPackageName(), Integer.toString(home.getTaskId()));

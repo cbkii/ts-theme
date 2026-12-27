@@ -23,7 +23,7 @@ final class StartupReadinessLoader {
     private FrameLayout homePanel, mask;
     private final WindowManager windows;
     private final Rect bounds = new Rect();
-    private String title;
+    private String title = "";
     private final java.util.List<TextView> statuses = new java.util.ArrayList<>();
     private boolean visible, attached, overlayFailed, destroyed;
     private Runnable drawn;
@@ -39,8 +39,6 @@ final class StartupReadinessLoader {
     // together only on first use, before the draw barrier and any external launch.
     private void ensureContent() {
         if (homePanel != null) return;
-        title = "TS18Ready_" + android.os.Process.myUid() + "_"
-                + java.util.UUID.randomUUID().toString().replace("-", "");
         homePanel = content(dismiss);
         homePanel.setVisibility(View.GONE);
         if (homeLayout == null) root.addView(homePanel);
@@ -161,6 +159,9 @@ final class StartupReadinessLoader {
                     PixelFormat.OPAQUE);
             layout.gravity = Gravity.TOP | Gravity.LEFT;
             layout.x = bounds.left; layout.y = bounds.top;
+            // A delayed worker must not inherit a subsequent attachment of the same view.
+            title = "TS18Ready_" + android.os.Process.myUid() + "_"
+                    + java.util.UUID.randomUUID().toString().replace("-", "");
             layout.setTitle(title);
             mask.setVisibility(View.VISIBLE);
             windows.addView(mask, layout);

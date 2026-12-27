@@ -213,7 +213,9 @@ public class BrowserSessionStarterTest {
 
     @Test public void unknownPackageReportsFailureImmediately() {
         starter.start(MUSIC, "com.tw.radio");
-        assertEquals(Arrays.asList("failed has no single background media service"), events);
+        assertEquals(Arrays.asList("failed could not resolve a single background media service"), events);
+        assertTrue(diagnostics.stream().anyMatch(line -> line.contains("phase=resolution")
+                && line.contains("reason=service-resolution-unavailable")));
         assertTrue(links.isEmpty());
     }
 }

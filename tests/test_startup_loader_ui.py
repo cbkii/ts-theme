@@ -55,8 +55,11 @@ check(p.width==1000&&p.height==600&&p.x==141&&p.y==112,"opaque window used the o
 check(p.type==2038&&(p.flags&8)==0&&(p.flags&32)!=0,"mask must receive BACK while preserving outside system areas");l.showMask();check(WindowManager.shared.adds==1,"duplicate mask");
 int[] drawn={0};l.whenMaskDrawn(()->drawn[0]++);check(drawn[0]==0,"launch before draw");try{java.lang.reflect.Method draw=WindowManager.shared.added.getClass().getDeclaredMethod("dispatchDraw",android.graphics.Canvas.class);draw.setAccessible(true);draw.invoke(WindowManager.shared.added,new android.graphics.Canvas());}catch(Exception e){throw new AssertionError(e);}check(drawn[0]==1,"draw barrier never completed");
 WindowManager.shared.added.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN));check(clicks[0]==0,"BACK down dismissed twice");WindowManager.shared.added.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP));check(clicks[0]==1,"owning-window BACK not wired");
+String firstTitle=StartupMaskFocus.activeTitle;
 l.hide();check(WindowManager.shared.added==null&&WindowManager.shared.removes==1,"dismiss leaked window");
-l.show("Music: ready",false);l.showMask();l.whenMaskDrawn(()->drawn[0]++);root.sx=20;root.sy=30;l.geometry(96,88,900,600);check(WindowManager.shared.added==null&&drawn[0]==2,"geometry teardown dropped draw completion");
+l.show("Music: ready",false);l.showMask();
+check(l.ownsMask()&&!firstTitle.equals(StartupMaskFocus.activeTitle),"reused old attachment title");
+l.whenMaskDrawn(()->drawn[0]++);root.sx=20;root.sy=30;l.geometry(96,88,900,600);check(WindowManager.shared.added==null&&drawn[0]==2,"geometry teardown dropped draw completion");
 l.showMask();check(WindowManager.shared.params.width==900&&WindowManager.shared.params.x==116,"safe-area resize ignored");check(ProgressBar.created==2,"rebuilt the mask on reuse");
 root.sx++;l.geometry(96,88,900,600);
 check(WindowManager.shared.added==null&&!l.ownsMask(),"screen movement retained a stale overlay");
