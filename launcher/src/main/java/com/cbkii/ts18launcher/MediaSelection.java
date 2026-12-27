@@ -19,6 +19,12 @@ final class MediaSelection {
         displayed = explicit;
     }
 
+    /** Re-entering HOME is not a new tap. Preserve an already reconciled sole player. */
+    void restorePreference(String source) {
+        String stored = RADIO.equals(source) ? RADIO : MUSIC;
+        if (!stored.equals(explicit)) select(stored);
+    }
+
     String reconcileObservedPlayback(boolean radioPlaying, boolean musicPlaying, boolean loading) {
         // Loading is not confirmed playback; it only prevents an unnecessary presentation switch.
         if (!radioPlaying && !musicPlaying && loading) return displayed;

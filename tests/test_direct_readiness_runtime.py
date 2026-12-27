@@ -239,7 +239,8 @@ class ActivityHarness {
     boolean isDestroyed() { return false; }
     boolean isFinishing() { return false; }
     void updateLabels() {}
-    int notices;
+    int notices, repaired;
+    void restorePlayingSelection() { repaired++; }
     void showMediaCommandMessage(String m) { notices++; }
     int mediaStatusGeneration=1, stages, failures;
     Harness.Rig rig = new Harness.Rig("com.tw.media");
@@ -283,6 +284,7 @@ class ActivityHarness {
             delayed.rig.offer(delayed.rig.state(6,true,state,"track"));
             delayed.tap(false);
             delayed.rig.c.expire();
+            check(delayed.repaired==(state==PlaybackState.STATE_PAUSED ? 1 : 0),"wrong expiry repair");
             check(delayed.notices==(state==PlaybackState.STATE_PAUSED ? 1 : 0),
                     "unconfirmed Pause reported as a failed Play, state=" + state);
         }

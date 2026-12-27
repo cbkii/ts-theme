@@ -49,6 +49,7 @@ public final class MediaFeatureFacade {
         final long generation;
         final boolean compareGeneration;
         final long epoch;
+        MediaSourceState confirmedReplacement;
 
         Handover(MediaSourceKey target, MediaBackend backend, String packageName,
                  MediaSourceState owner, long epoch) {
@@ -253,9 +254,13 @@ public final class MediaFeatureFacade {
         Handover handover = null;
         if (wantsPlay && !legacyOwnsHandover && opposite.attached(oppositeKey)) {
             String oppositePackage = packages.get(oppositeKey);
-            if (oppositePackage != null && opposite.playing(oppositeKey, oppositePackage)) {
-                handover = new Handover(oppositeKey, opposite, oppositePackage,
-                        opposite.state(oppositeKey), epoch);
+            boolean playing = oppositePackage != null && opposite.playing(oppositeKey, oppositePackage);
+            MediaSourceState owner = playing || opposite == direct ? opposite.state(oppositeKey) : null;
+            // A sent Play can become audible while the replacement is starting.
+            // Never nominate an undispatched request or an unrelated session.
+            if (playing || owner != null && owner.playDispatched && owner.sessionIdentity != null
+                    && owner.packageName.equals(oppositePackage)) {
+                handover = new Handover(oppositeKey, opposite, oppositePackage, owner, epoch);
             }
         }
         if (wantsPlay) {
@@ -265,6 +270,7 @@ public final class MediaFeatureFacade {
         final Handover captured = handover;
         MediaBackend.ResultCallback completion = result -> {
             if (captured != null) commitHandover(key, captured, result);
+            if (wantsPlay) settleCrossedPlay(key, epoch, result);
             if (callback != null) callback.onResult(result);
         };
         if (resumeOnly && requested.playing(key, packageName)) {
@@ -289,15 +295,41 @@ public final class MediaFeatureFacade {
         if (touched != null && touched > handover.epoch) return;
         MediaBackend now = backend(target);
         if (now != handover.backend || !now.attached(target)) return;
-        if (!handover.packageName.equals(packages.get(target))
-                || !now.playing(target, handover.packageName)) return;
+        if (!handover.packageName.equals(packages.get(target))) return;
         if (handover.sessionIdentity != null) {
             MediaSourceState owner = now.state(target);
             if (!owner.live() || !handover.packageName.equals(owner.packageName)
                     || !handover.sessionIdentity.equals(owner.sessionIdentity)
                     || (handover.compareGeneration && handover.generation != owner.generation)) return;
+            if (now == direct && owner.playDispatched && backend(key) == direct
+                    && handover.confirmedReplacement == null && handover.epoch == intentEpoch) {
+                MediaSourceState replacement = direct.state(key);
+                if (replacement.playing() && replacement.sessionIdentity != null) {
+                    // Only the outstanding Play's own bounded completion may finish this.
+                    handover.confirmedReplacement = replacement;
+                    pendingHandover.put(key, handover);
+                }
+                return;
+            }
         }
-        now.pauseForHandover(target);
+        if (now.playing(target, handover.packageName)) now.pauseForHandover(target);
+    }
+
+    private void settleCrossedPlay(MediaSourceKey key, long epoch, MediaCommandResult result) {
+        MediaSourceKey other = key.opposite();
+        Handover pending = pendingHandover.get(other);
+        if (pending == null || pending.confirmedReplacement == null
+                || !Long.valueOf(epoch).equals(lastIntent.get(key))) return;
+        MediaSourceState confirmed = pending.confirmedReplacement;
+        MediaSourceState current = state(other);
+        if (pending.epoch != intentEpoch || !current.playing()
+                || !confirmed.sessionIdentity.equals(current.sessionIdentity)
+                || confirmed.generation != current.generation
+                || !confirmed.packageName.equals(current.packageName)) {
+            pendingHandover.remove(other);
+            return;
+        }
+        commitHandover(other, pending, result);
     }
 
     private MediaBackend backend(MediaSourceKey key) {

@@ -414,6 +414,11 @@ public final class DirectSourceEngine {
             // A handover pause to this exact session is already in flight; never send another.
             return;
         }
+        if (pendingToggle != null && pendingToggle.operation == DirectOperation.PAUSE
+                && pendingToggle.generation == generation && pendingToggle.token.equals(pinnedToken)) {
+            // Preserve the original tap's deadline and acknowledgement.
+            return;
+        }
         long effectiveActions = current.actions;
         if ((effectiveActions & DirectOperation.PAUSE.supportingActions()) == 0L) return;
         if (pendingToggle != null) {

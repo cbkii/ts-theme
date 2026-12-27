@@ -50,7 +50,40 @@ HARNESS = r'''static class Backend implements MediaBackend {
 }
 
 static MediaFeatureFacade.Configuration facadeConfig(){return new MediaFeatureFacade.Configuration(){public MediaEngine requestedEngine(MediaSourceKey k){return MediaEngine.DIRECT;}public String configuredPackage(MediaSourceKey k){return k==MediaSourceKey.MUSIC?"com.tw.media":"com.navimods.radio";}};}
+static void crossed(MediaSourceKey next, String scenario) {
+ Backend pair=new Backend();
+ MediaFeatureFacade f=new MediaFeatureFacade(facadeConfig(),new Backend(),pair,()->pair.clock.now);
+ f.reconcile();
+ MediaSourceKey old=next.opposite();
+ boolean pause=scenario.equals("pause");
+ pair.offer(old,pause?3:2,"old");
+ pair.offer(next,2,"new");
+ List<MediaCommandResult> first=new ArrayList<>();
+ f.commandUntil(old,facadeConfig().configuredPackage(old),pause?MediaUserAction.PAUSE:MediaUserAction.PLAY,12000,first::add);
+ pair.clock.now+=500;
+ f.commandUntil(next,facadeConfig().configuredPackage(next),MediaUserAction.PLAY,12500,r->{});
+ if(scenario.equals("old-first"))pair.offer(old,3,"old");
+ if(scenario.equals("expired-next"))pair.clock.expire();
+ pair.offer(next,3,"new");
+ if(scenario.equals("expired-old"))pair.clock.expire();
+ if(scenario.equals("new-paused"))pair.offer(next,2,"new");
+ if(scenario.equals("new-owner")||scenario.equals("old-owner")){
+    MediaSourceKey change=scenario.equals("old-owner")?old:next;
+    pair.engines.get(change).onSessions(false,Collections.emptyList());
+    pair.offer(change,3,"new-token");
+ }
+ if(pause) {
+    check(first.isEmpty(),"handover superseded an already dispatched Pause");
+    pair.offer(old,2,"old");
+    check(first.size()==1&&first.get(0).outcome==MediaCommandResult.Outcome.ACKNOWLEDGED,"original Pause lost");
+ }else pair.offer(old,3,"old");
+ List<DirectOperation> expected=pause?List.of(DirectOperation.PAUSE)
+        :scenario.endsWith("-first")?List.of(DirectOperation.PLAY,DirectOperation.PAUSE):List.of(DirectOperation.PLAY);
+ check(pair.transports.get(old).sent.equals(expected),scenario+" "+old+" commands "+pair.transports.get(old).sent);
+ check(pair.transports.get(next).sent.equals(List.of(DirectOperation.PLAY)),scenario+" replacement changed");
+}
 public static void main(String[] args){
+ for(MediaSourceKey next:MediaSourceKey.values())for(String scenario:List.of("old-first","new-first","pause","expired-old","expired-next","new-paused","new-owner","old-owner"))crossed(next,scenario);
  Backend b=new Backend();MediaFeatureFacade facade=new MediaFeatureFacade(facadeConfig(),new Backend(),b,()->b.clock.now);
  for(int state:new int[]{PlaybackState.STATE_BUFFERING,PlaybackState.STATE_CONNECTING,PlaybackState.STATE_PLAYING}){
      Backend pair=new Backend();

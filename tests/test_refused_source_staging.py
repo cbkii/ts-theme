@@ -15,7 +15,7 @@ class RefusedSourceStagingTest(unittest.TestCase):
         source = (ROOT / "launcher/src/main/java/com/cbkii/ts18launcher/LauncherActivity.java").read_text()
         methods = '\n'.join(method(source, sig) for sig in (
             'private void radioCommand(', 'private void musicCommand(',
-            'private boolean prepareSourceForCommand(', 'private void runSourceCommand(', 'private void settleSourceCommandFailure('))
+            'private boolean prepareSourceForCommand(', 'private void runSourceCommand(', 'private void restorePlayingSelection(', 'private void settleSourceCommandFailure('))
         selection = (ROOT / 'launcher/src/main/java/com/cbkii/ts18launcher/MediaSelection.java').read_text()
         code = selection.split('package com.cbkii.ts18launcher;')[1] + '''
 enum MediaSourceKey {MUSIC,RADIO} enum MediaEngine {DIRECT,LEGACY}
@@ -27,7 +27,7 @@ class Snapshot {boolean playing;}
 class LauncherPrefs {static String KEY_RADIO="radio", KEY_MUSIC="music"; static void rememberMusic(Object o,String p){}}
 class RadioProvider {static String resolvePackage(Object o){return "radio.package";}}
 class MediaEventTrace {static void record(String a,String b,String c){}}
-class Facade {boolean legacyOwnsHandover(MediaSourceKey key){return false;}MediaEngine selected=MediaEngine.DIRECT;MediaSourceState value=new MediaSourceState();MediaEngine engine(MediaSourceKey k){return selected;}MediaSourceState state(MediaSourceKey k){return value;}}
+class MediaFeatureFacade {boolean legacyOwnsHandover(MediaSourceKey key){return false;}MediaEngine selected=MediaEngine.DIRECT;MediaSourceState value=new MediaSourceState();MediaEngine engine(MediaSourceKey k){return selected;}MediaSourceState music=new MediaSourceState();MediaSourceState state(MediaSourceKey k){return k==MediaSourceKey.RADIO?value:music;}}
 class AppResolver {static String labelFor(Object c,String p,String l){return l;}}
 class StartupReadinessCoordinator {static StartupReadinessCoordinator get(Object o){return new StartupReadinessCoordinator();}void onExplicitSource(String p){}
 boolean prepareInteractively(Harness h,String pkg,long d,java.util.function.Consumer<Boolean> callback){
@@ -37,7 +37,7 @@ void noteUserInteraction(String name){android.os.SystemClock.now+=70;}}
 class Metadata {void setMetadata(String a,String b){}}
 public class Harness {
 int mediaStatusGeneration;MediaSourceKey directFailureKey;String directFailureText;
-Metadata mediaText=new Metadata();Facade facade=new Facade();Facade mediaFacade(){return facade;}
+Metadata mediaText=new Metadata();MediaFeatureFacade facade=new MediaFeatureFacade();MediaFeatureFacade mediaFacade(){return facade;}
 static final long TAP_BUDGET_MS=22000, MEDIA_STATUS_MS=1800;
 final MediaSelection mediaSelection=new MediaSelection(MediaSelection.MUSIC);
 final Snapshot radioSnapshot=new Snapshot(),genericSnapshot=new Snapshot();
@@ -67,7 +67,10 @@ for(MediaSourceKey key:MediaSourceKey.values()){
 Harness h=new Harness();h.tap(key,MediaListenerService.Command.PLAY_PAUSE);
 check(h.staging==1&&h.dispatches==0,"refused source retried the same browser method");
 boolean radio=key==MediaSourceKey.RADIO;
-h.genericSnapshot.playing=radio;h.radioSnapshot.playing=!radio;
+// Rendered snapshots still show the attempted source. Only live state has changed.
+h.genericSnapshot.playing=!radio;h.radioSnapshot.playing=radio;
+h.facade.music.availability=h.facade.value.availability=MediaSourceState.Availability.LIVE;
+h.facade.music.active=radio;h.facade.value.active=!radio;
 h.settleSourceCommandFailure(key,"source","configured",MediaListenerService.Command.PLAY_PAUSE,
     h.mediaStatusGeneration,"unavailable");
 check(h.rendered.equals(radio?MediaSelection.MUSIC:MediaSelection.RADIO),

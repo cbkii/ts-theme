@@ -287,7 +287,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         super.onStart();
         AppCatalog.get(this).subscribe(catalogChanged);
         reconcileMediaConfiguration();
-        mediaSelection.select(LauncherPrefs.lastSource(this));
+        mediaSelection.restorePreference(LauncherPrefs.lastSource(this));
         appearanceController.start();
         processSnapshotAuthoritative = false;
         genericSnapshot = emptyMediaSnapshot(); radioSnapshot = emptyMediaSnapshot();
@@ -627,9 +627,11 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
             ProcessMediaSessionMonitor.refresh(this);
             MediaListenerService.refreshActiveSessions();
             if (result.settledWithoutError()) {
+                boolean expired = wantedPlay && result.silentPlayExpiry()
+                        && !mediaFacade().playing(key, packageName);
+                if (expired) restorePlayingSelection();
                 updateLabels();
-                // A sent Play that never produced playback must not end in silence.
-                if (wantedPlay && result.silentPlayExpiry())
+                if (expired)
                     showMediaCommandMessage(AppResolver.labelFor(this, packageName, label)
                             + " didn't start in time · tap Play again");
             } else {
@@ -672,10 +674,20 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
         });
     }
 
+    private void restorePlayingSelection() {
+        // A command can settle before the UI receives its next coalesced snapshot.
+        MediaFeatureFacade facade = mediaFacade();
+        boolean radio = facade.engine(MediaSourceKey.RADIO) == MediaEngine.DIRECT
+                ? facade.state(MediaSourceKey.RADIO).playing() : radioSnapshot.playing;
+        boolean music = facade.engine(MediaSourceKey.MUSIC) == MediaEngine.DIRECT
+                ? facade.state(MediaSourceKey.MUSIC).playing() : genericSnapshot.playing;
+        mediaSelection.reconcileAfterFailedSwitch(radio, music);
+    }
+
     private void settleSourceCommandFailure(MediaSourceKey key, String label, String packageName,
             MediaListenerService.Command command, int generation, String message) {
         if (command == MediaListenerService.Command.PLAY_PAUSE)
-            mediaSelection.reconcileAfterFailedSwitch(radioSnapshot.playing, genericSnapshot.playing);
+            restorePlayingSelection();
         if (mediaFacade().engine(key) == MediaEngine.DIRECT) {
             directFailureKey = key;
             directFailureText = message == null ? "" : message;
@@ -936,7 +948,7 @@ public class LauncherActivity extends Activity implements MediaListenerService.O
     private void openQuick(int index) {
         launchAfterNavigation(() -> {
             if (!ShortcutSlot.launch(this, LauncherPrefs.QUICK_KEYS[index])) openPicker(LauncherPrefs.QUICK_KEYS[index]);
-            mediaSelection.select(LauncherPrefs.lastSource(this));
+            mediaSelection.restorePreference(LauncherPrefs.lastSource(this));
             updateLabels();
         });
     }

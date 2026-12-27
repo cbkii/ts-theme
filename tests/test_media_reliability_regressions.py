@@ -29,6 +29,21 @@ var a=new MediaListenerService.Snapshot("music","A","Artist A",3,2,token);
 var gap=new MediaListenerService.Snapshot("music","","",3,2,token);
 if(!MediaListenerService.stabiliseSnapshot(a,gap).title.isEmpty()){System.out.println("FAIL F1: unverified blank transition retained Track A");failures++;}
 for(int state:new int[]{6,8})if(new MediaListenerService.Snapshot("music","A","",state,2,token).playing){System.out.println("FAIL F2: transitional state "+state+" claims playing");failures++;}
+for(boolean radio:new boolean[]{false,true}){
+ String active=radio?"radio":"music",pref=radio?"music":"radio";
+ MediaSelection m=new MediaSelection(pref);
+ if(!active.equals(m.reconcile(radio,!radio)))throw new AssertionError("first display");
+ m.restorePreference(pref);
+ if(!active.equals(m.reconcile(radio,!radio)))throw new AssertionError("warm HOME changed sole player");
+ m.select(pref);
+ if(!pref.equals(m.reconcile(radio,!radio)))throw new AssertionError("explicit tap overridden");
+ m.reconcileAfterFailedSwitch(radio,!radio);
+ m.restorePreference(pref);
+ if(!active.equals(m.reconcile(radio,!radio)))throw new AssertionError("failed switch repair lost");
+ if(!pref.equals(m.reconcile(true,true))||!pref.equals(m.reconcile(false,false)))throw new AssertionError("preference lost");
+ m.restorePreference(active);
+ if(!active.equals(m.reconcile(false,false)))throw new AssertionError("changed setting ignored");
+}
 int selected=MediaSelection.pick(List.of(new MediaSelection.Candidate("A",true,true,false,true),new MediaSelection.Candidate("B",true,true,true,false)),"A",false,"A");
 if(selected!=1){System.out.println("FAIL F6: remembered paused A beats playing B");failures++;}
 if(failures!=0)throw new AssertionError(failures+" production regressions");System.out.println("PASS production snapshot / native state / AUTO");}}
