@@ -19,6 +19,9 @@ import java.util.List;
 public final class NavTaskBridge {
     private NavTaskBridge() { }
 
+    private static final java.util.regex.Pattern FOCUSED_COMPONENT = java.util.regex.Pattern.compile(
+            "Window\\{[^\\s{}]+ u(\\d+) ([A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+)\\}");
+
     // This method runs only in root app_process, never in the launcher app UID.
     // API-29 hidden-service access is intentional; runtime refusal stays UNKNOWN.
     @SuppressLint({"BlockedPrivateApi", "PrivateApi"})
@@ -486,17 +489,16 @@ public final class NavTaskBridge {
         if (android.os.SystemClock.elapsedRealtime() - focusAt > 2000L)
             throw focusUnknown("FOCUS_STALE");
         request.current();
-        if (StartupMaskFocus.ownsFocusedWindow(displays, owners, request.maskTitle, user)) {
-            return;
+        if (!owners.isEmpty()) {
+            if (StartupMaskFocus.ownsFocusedWindow(displays, owners, request.maskTitle, user)) return;
+            throw focusUnknown("MASK_OWNER_MISMATCH");
         }
-        if (!owners.isEmpty()) throw focusUnknown("MASK_OWNER_MISMATCH");
-        StringBuilder text = new StringBuilder(displays);
-        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("mCurrentFocus=Window\\{[^\\n]*? u(\\d+) ([A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+)").matcher(text);
-        if (!matcher.find() || Integer.parseInt(matcher.group(1)) != user)
+        java.util.regex.Matcher matcher = FOCUSED_COMPONENT.matcher(focusedWindow);
+        if (!matcher.matches() || Integer.parseInt(matcher.group(1)) != user)
             throw new IllegalStateException("STARTUP_FOCUS_UNKNOWN");
         ComponentName window = ComponentName.unflattenFromString(matcher.group(2));
         String component = window == null ? "" : window.flattenToString();
-        if (!(component.equals(activity) || homeComponent(component) && homeComponent(activity)) || matcher.find())
+        if (!(component.equals(activity) || homeComponent(component) && homeComponent(activity)))
             throw new IllegalStateException("FOREGROUND_CHANGED");
         request.current();
     }

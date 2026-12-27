@@ -45,6 +45,14 @@ SessionControllerRegistry.reconcile(watched,List.of(),cb,handler);check(replacem
 String title="TS18Ready_10211_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 String dump="  Window #0 Window{abc u0 "+title+"}:\\n    mOwnerUid=10211 showForAllUsers=false\\n    mAttrs={ ty=APPLICATION_OVERLAY fmt=OPAQUE }\\n  mCurrentFocus=Window{abc u0 "+title+"}\\n";
 check(StartupMaskFocus.ownsFocusedWindow(dump,title,0),"owned mask not recognised");
+String display="mCurrentFocus=Window{abc u0 "+title+"}:\\n";
+check(StartupMaskFocus.focusedWindow(display).equals("Window{abc u0 "+title+"}"),"trailing colon");
+check(StartupMaskFocus.ownsFocusedWindow(display,dump,title,0),"paired owner missing");
+check(!StartupMaskFocus.ownsFocusedWindow(dump,"",title,0),"display text stood in for missing owner");
+check(!StartupMaskFocus.ownsFocusedWindow(display,dump+dump,title,0),"duplicate owner accepted");
+check(!StartupMaskFocus.ownsFocusedWindow(display,dump.replace("abc ","def "),title,0),"different owner token");
+check(StartupMaskFocus.focusedWindow(display+"mCurrentFocus=\\n").isEmpty(),"partial second focus");
+check(StartupMaskFocus.focusedWindow("mCurrentFocus=\\n"+display).isEmpty(),"partial first focus");
 check(!StartupMaskFocus.ownsFocusedWindow(dump.replace("mOwnerUid=10211","mOwnerUid=10212"),title,0),"wrong UID admitted");
 check(!StartupMaskFocus.ownsFocusedWindow(dump.replace("APPLICATION_OVERLAY","APPLICATION"),title,0),"wrong window type admitted");
 check(!StartupMaskFocus.ownsFocusedWindow(dump,title,1),"wrong user admitted");

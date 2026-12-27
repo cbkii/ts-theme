@@ -52,25 +52,47 @@ final class NavWindowProbe {
     }
     private static final class Drain implements Runnable {
         final InputStream stream;
-        final byte[] bytes;
+        // The upper bound is a refusal threshold, not a typical dumpsys response size.
+        // Allocate in bounded pieces and decode only once, including split UTF-8 code points.
+        static final int CHUNK = 16384;
+        final byte[][] chunks;
+        final int limit;
         int used;
         volatile boolean capped, failed;
-        Drain(InputStream stream, int limit) { this.stream = stream; bytes = new byte[limit]; }
+        Drain(InputStream stream, int limit) {
+            this.stream = stream;
+            this.limit = limit;
+            chunks = new byte[(limit + CHUNK - 1) / CHUNK][];
+        }
         @Override public void run() {
             try (InputStream input = stream) {
-                byte[] buffer = new byte[4096];
-                int n;
-                while ((n = input.read(buffer)) != -1) {
-                    synchronized (this) {
-                        int keep = Math.min(n, bytes.length - used);
-                        System.arraycopy(buffer, 0, bytes, used, keep); used += keep;
-                        if (keep < n) capped = true;
+                while (used < limit) {
+                    int index = used / CHUNK, offset = used % CHUNK;
+                    if (offset == 0) {
+                        // Avoid reserving another chunk for an empty stream or exact boundary.
+                        int first = input.read();
+                        if (first < 0) return;
+                        chunks[index] = new byte[Math.min(limit - used, CHUNK)];
+                        chunks[index][0] = (byte) first;
+                        synchronized (this) { used++; }
+                        continue;
                     }
-                    if (capped) return;
+                    byte[] buffer = chunks[index];
+                    int n = input.read(buffer, offset, buffer.length - offset);
+                    if (n < 0) return;
+                    synchronized (this) { used += n; }
                 }
+                capped = input.read() != -1;
             } catch (IOException unavailable) { failed = true; }
         }
-        synchronized String text() { return new String(bytes, 0, used, StandardCharsets.UTF_8); }
+        synchronized String text() {
+            if (used == 0) return "";
+            if (used <= CHUNK) return new String(chunks[0], 0, used, StandardCharsets.UTF_8);
+            byte[] joined = new byte[used];
+            for (int i = 0; i < used; i += CHUNK)
+                System.arraycopy(chunks[i / CHUNK], 0, joined, i, Math.min(CHUNK, used - i));
+            return new String(joined, StandardCharsets.UTF_8);
+        }
         String diagnostic() {
             // Only a short error surface, never window/task output or arbitrary paths.
             String value = text().replaceAll("/[^\\s]+", "<path>")

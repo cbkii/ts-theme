@@ -50,7 +50,10 @@ public class Harness {
  static void check(boolean value,String why){if(!value)throw new AssertionError(why);}
  interface Operation {void run()throws Exception;}
  static void rejects(Operation op)throws Exception {try{op.run();throw new AssertionError("invalid evidence accepted");}catch(AssertionError e){throw e;}catch(Exception expected){}}
- static ProcessBuilder child(String mode) {return new ProcessBuilder(System.getProperty("java.home")+"/bin/java","-cp",System.getProperty("java.class.path"),Harness.class.getName(),mode);}
+ static ProcessBuilder child(String mode) {ProcessBuilder p=new ProcessBuilder(System.getProperty("java.home")+"/bin/java","-cp",System.getProperty("java.class.path"),Harness.class.getName(),mode);
+  // JVM launch banners count toward stderr. Keep the exact-limit fixture deterministic.
+  for(String env:new String[]{"JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS","_JAVA_OPTIONS"})p.environment().remove(env);
+  return p;}
  static void failure(String mode,String expected,long deadline)throws Exception {
   try{NavWindowProbe.read(child(mode),deadline);throw new AssertionError("probe accepted "+mode);}
   catch(NavWindowProbe.Failure error){check(expected.equals(error.reason),mode+" -> "+error.reason);if(mode.equals("exit")){check(error.getMessage().contains("exit=7"),"exit lost");check(!error.getMessage().contains("private/path"),"private stderr path escaped");}}
@@ -59,11 +62,15 @@ public class Harness {
   if(args.length>0){switch(args[0]){
    case "ok":System.out.print("mCurrentFocus=Window{abc u0 p/.A}\n");return;
    case "exit":System.err.println("cannot execute /private/path/tool: unsupported");System.exit(7);return;
+   case "edge":System.out.write(("x".repeat(16383)+"€"+"z".repeat(524288-16386)).getBytes("UTF-8"));System.err.write(new byte[2048]);return;
+   case "cap-plus":System.out.write(new byte[524289]);return;
    case "cap":System.out.print("x".repeat(600000));return;
    case "stderr-cap":System.err.print("x".repeat(10000));return;
    case "hang":Thread.sleep(10000);return;
    default:throw new AssertionError();}}
   check(NavWindowProbe.read(child("ok"),2000).contains("mCurrentFocus="),"output lost");
+  check(NavWindowProbe.read(child("edge"),3000).equals("x".repeat(16383)+"€"+"z".repeat(524288-16386)),"split UTF-8 or exact limit");
+  failure("cap-plus","PROBE_CAPPED",3000);
   failure("exit","PROBE_EXIT",2000);failure("hang","PROBE_TIMEOUT",150);
   failure("cap","PROBE_CAPPED",2000);failure("stderr-cap","PROBE_CAPPED",2000);
   try{NavWindowProbe.read(new ProcessBuilder("/nonexistent/ts18-probe"),2000);throw new AssertionError("spawn accepted");}

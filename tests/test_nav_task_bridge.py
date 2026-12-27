@@ -19,7 +19,8 @@ public class NavWindowProbe {
   String s=System.getenv("SCENARIO"); reads++;
   String owner="recent-focus-overlay".equals(s)?"com.android.permissioncontroller/.GrantPermissionsActivity":"com.cbkii.ts18launcher/com.cbkii.ts18launcher.HomeAlias";
   String token="recent-focus-race".equals(s)&&reads%2==0?"changed":"home";
-  return "mCurrentFocus=Window{"+token+" u0 "+owner+"}";
+  if("recent-focus-nested".equals(s)) token="first u1 foreign/.Activity} Window{home";
+  return "mCurrentFocus=Window{"+token+" u0 "+owner+"}"+("recent-focus-partial".equals(s)?"\\nmCurrentFocus=\\n":"");
  }
 }'''
 
@@ -311,7 +312,8 @@ class NavTaskBridgeTest(unittest.TestCase):
             self.assertIn("REFUSED", result.stdout)
 
     def test_retained_resume_refuses_foreign_permission_or_changed_window_focus(self):
-        for scenario in ("recent-focus-foreign", "recent-focus-overlay", "recent-focus-race"):
+        for scenario in ("recent-focus-foreign", "recent-focus-overlay", "recent-focus-race",
+                         "recent-focus-partial", "recent-focus-nested"):
             result = self.run_bridge("reacquire-recent", hint="42", scenario=scenario)
             self.assertEqual(5, result.returncode, result.stdout)
             self.assertIn("REFUSED FOREGROUND_NOT_VERIFIED", result.stdout)
