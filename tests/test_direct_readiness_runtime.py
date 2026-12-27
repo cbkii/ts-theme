@@ -54,6 +54,56 @@ for(MediaSourceKey key: MediaSourceKey.values()){
     check(changes.size()==2 && prior.samePresentation(changes.get(1)),"pending indicator stuck after timeout");
     check(restoring.t.sent.equals(List.of(DirectOperation.PLAY)),"transport replayed");
 
+    // A late PLAY capability can arrive on the previous playback error.
+    // The snapshot that permitted dispatch cannot be the result of that Play.
+    for(boolean membership : new boolean[]{false,true}){
+        Rig retry = new Rig(restoring.pkg, true, key);
+        retry.offer(retry.state(0,aux,PlaybackState.STATE_ERROR,"saved"));
+        retry.tap();
+        SessionObservation advertised = retry.state(6,aux,PlaybackState.STATE_ERROR,"saved");
+        if(membership) retry.offer(advertised); else retry.e.onSessionChanged(advertised);
+        check(retry.t.sent.equals(List.of(DirectOperation.PLAY)),key+" lost retry");
+        check(retry.results.isEmpty() && retry.e.state().playDispatched,
+                key+" used the pre-dispatch error as the result of Play");
+        retry.e.onSessionChanged(retry.state(6,aux,PlaybackState.STATE_ERROR,"saved"));
+        check(retry.results.isEmpty(),key+" stale metadata repetition failed Play");
+        retry.e.onSessionChanged(retry.state(6,aux,PlaybackState.STATE_PLAYING,"saved"));
+        check(retry.results.size()==1 && retry.results.get(0).playingObserved
+                && retry.results.get(0).outcome==MediaCommandResult.Outcome.ACKNOWLEDGED,
+                key+" missed recovery");
+        retry.c.expire();
+        check(retry.t.sent.size()==1 && retry.results.size()==1,key+" replay after recovery");
+    }
+
+    // An actual change into ERROR or a newly timestamped ERROR must still fail at once.
+    Rig failed = new Rig(restoring.pkg, true, key);
+    failed.offer(failed.state(6,aux,PlaybackState.STATE_PAUSED,"saved"));
+    failed.tap();
+    failed.e.onSessionChanged(failed.state(6,aux,PlaybackState.STATE_ERROR,"saved"));
+    check(failed.results.size()==1 && failed.results.get(0).outcome==MediaCommandResult.Outcome.FAILED,
+            key+" ignored new error");
+
+    Rig repeated = new Rig(restoring.pkg, true, key);
+    repeated.offer(new SessionObservation("token", repeated.pkg, PlaybackState.STATE_ERROR,
+            6,"saved","title","",aux,true,"",0,90));
+    repeated.tap();
+    repeated.offer(new SessionObservation("token", repeated.pkg, PlaybackState.STATE_ERROR,
+            6,"saved","updated","",aux,true,"",0,90));
+    check(repeated.results.isEmpty(),key+" repeated error ended retry");
+    repeated.offer(new SessionObservation("token", repeated.pkg, PlaybackState.STATE_ERROR,
+            6,"saved","updated","",aux,true,"",0,110));
+    check(repeated.results.size()==1 && repeated.results.get(0).outcome==MediaCommandResult.Outcome.FAILED,
+            key+" fresh timestamped error ignored");
+
+    Rig silent = new Rig(restoring.pkg, true, key);
+    silent.offer(silent.state(6,aux,PlaybackState.STATE_ERROR,"saved"));
+    silent.tap();
+    silent.e.onSessionChanged(silent.state(6,aux,PlaybackState.STATE_ERROR,"saved"));
+    silent.c.expire();
+    check(silent.t.sent.size()==1 && silent.results.size()==1 && !silent.e.state().playDispatched
+            && silent.results.get(0).outcome==MediaCommandResult.Outcome.SENT_UNCONFIRMED,
+            key+" stale error removed deadline");
+
     Rig late = new Rig(restoring.pkg, true, key);
     late.offer(late.state(0,aux,0,"saved"));
     late.tap();
@@ -72,6 +122,16 @@ for(MediaSourceKey key: MediaSourceKey.values()){
     check(!cancel.e.state().playDispatched && cancel.t.sent.equals(
             List.of(DirectOperation.PLAY,DirectOperation.PAUSE)),"stuck after deliberate Pause");
 }
+
+Rig loading = new Rig("com.tw.media");
+loading.offer(loading.state(0,true,PlaybackState.STATE_ERROR,""));
+loading.e.preparePassive(1);
+loading.e.onSessionChanged(loading.state(PlaybackState.ACTION_PREPARE,true,PlaybackState.STATE_ERROR,""));
+check(loading.e.preparing() && loading.t.sent.equals(List.of(DirectOperation.PREPARE)),
+        "old error ended PREPARE at dispatch");
+loading.offer(loading.state(6,true,PlaybackState.STATE_PAUSED,"restored"));
+check(!loading.e.preparing() && loading.c.timers.isEmpty() && loading.t.sent.size()==1,
+        "membership did not finish passive readiness on load");
 
 // The stock tuner is session-only even if a new firmware or another resolver
 // advertises a service. No cold bind, passive PREPARE or reconnect is safe.

@@ -253,13 +253,7 @@ public final class DirectSourceEngine {
         if (!attached || observation == null || pinnedToken == null
                 || !pinnedToken.equals(observation.token)
                 || !packageName.equals(observation.packageName)) return;
-        current = observation;
-        observeSessionOwnership(observation);
-        continueStart();
-        continuePrepare();
-        if (handoverPause != null && observation.nativeState != PlaybackState.STATE_PLAYING) clearHandoverPause();
-        resolvePending(observation);
-        observePrepare(observation);
+        acceptObservation(observation);
         publish();
     }
 
@@ -477,18 +471,40 @@ public final class DirectSourceEngine {
             if (pendingPrepare != null && (pendingPrepare.token != null || pinnedToken != null)) cancelPrepare();
         }
         pinnedToken = nextToken;
-        current = session;
-        observeSessionOwnership(session);
         availability = next;
         if (session != null) {
             connectionFailed = false;
             refused = false;
             liveThisEpoch = true;
-            resolvePending(session);
-            continueStart();
-            continuePrepare();
         }
+        acceptObservation(session);
         publish();
+    }
+
+    /** State callbacks and membership snapshots carry the same evidence. */
+    private void acceptObservation(SessionObservation observation) {
+        SessionObservation before = current;
+        current = observation;
+        observeSessionOwnership(observation);
+        if (observation == null) return;
+
+        // Metadata callbacks can repeat an earlier playback error. A retry has
+        // failed only on a transition to ERROR or a later playback timestamp.
+        boolean newError = observation.nativeState == PlaybackState.STATE_ERROR
+                && (before == null || before.nativeState != PlaybackState.STATE_ERROR
+                || (before.stateUpdatedMs > 0L && observation.stateUpdatedMs > before.stateUpdatedMs));
+        if (handoverPause != null && observation.nativeState != PlaybackState.STATE_PLAYING)
+            clearHandoverPause();
+        Pending prepare = pendingPrepare;
+        if (prepare != null && prepare.token != null && prepare.generation == generation
+                && prepare.token.equals(observation.token) && (loaded(observation) || newError))
+            cancelPrepare();
+        // Finish only operations already in flight. A capability first seen in
+        // this reading may release a command, but cannot confirm its outcome.
+        resolvePending(observation, newError);
+        if (current != observation || !live()) return;
+        continueStart();
+        if (current == observation) continuePrepare();
     }
 
     /** The source's own service could not publish a session. Ends the waiting Play truthfully. */
@@ -689,18 +705,9 @@ public final class DirectSourceEngine {
         });
     }
 
-    private void observePrepare(SessionObservation observation) {
-        Pending prepare = pendingPrepare;
-        if (prepare == null || prepare.token == null || prepare.generation != generation
-                || !prepare.token.equals(observation.token)) return;
-        if (loaded(observation) || observation.nativeState == PlaybackState.STATE_ERROR) endPrepare();
-    }
-
     private void endPrepare() {
-        Pending prepare = pendingPrepare;
-        if (prepare == null) return;
-        pendingPrepare = null;
-        if (prepare.timer != null) { clock.cancel(prepare.timer); prepare.timer = null; }
+        if (pendingPrepare == null) return;
+        cancelPrepare();
         if (attached) publish();
     }
 
@@ -772,14 +779,13 @@ public final class DirectSourceEngine {
         if (starter != null && attached && !packageName.isEmpty()) starter.release(key, packageName);
     }
 
-    private void resolvePending(SessionObservation observation) {
+    private void resolvePending(SessionObservation observation, boolean newError) {
         Pending toggle = pendingToggle;
         if (toggle != null && toggle.generation == generation && toggle.token.equals(observation.token)) {
             if (toggle.operation.acknowledgedBy(observation.nativeState)) {
                 finish(toggle, new MediaCommandResult(MediaCommandResult.Outcome.ACKNOWLEDGED, "",
                         observation.nativeState == PlaybackState.STATE_PLAYING, true));
-            } else if (toggle.operation == DirectOperation.PLAY
-                    && observation.nativeState == PlaybackState.STATE_ERROR) {
+            } else if (toggle.operation == DirectOperation.PLAY && newError) {
                 finish(toggle, new MediaCommandResult(MediaCommandResult.Outcome.FAILED,
                         labels.appLabel(packageName) + " reported a playback error", false, true));
             }
