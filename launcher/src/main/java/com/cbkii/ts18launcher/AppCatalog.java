@@ -210,8 +210,11 @@ final class AppCatalog {
                 pendingIcons.remove(previous);
             }
         }
-        view.setTag(R.id.catalog_icon_target, key);
         Bitmap cached = icons.get(key);
+        // A recycled cell or custom preview can replace the drawable without changing the tag.
+        if (cached != null && key.equals(previous) && view.getDrawable() instanceof BitmapDrawable
+                && ((BitmapDrawable) view.getDrawable()).getBitmap() == cached) return;
+        view.setTag(R.id.catalog_icon_target, key);
         if (cached != null) { view.setImageDrawable(new BitmapDrawable(app.getResources(), cached)); return; }
         view.setImageResource(R.drawable.ic_shortcut);
         if (waiting != null) { waiting.views.add(view); return; }

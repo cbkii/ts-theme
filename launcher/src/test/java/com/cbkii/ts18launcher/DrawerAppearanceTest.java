@@ -7,7 +7,10 @@ import static org.robolectric.util.ReflectionHelpers.setField;
 import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
+import android.util.LruCache;
 import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
@@ -34,6 +37,28 @@ import org.robolectric.shadows.ShadowActivity;
 @LooperMode(LooperMode.Mode.PAUSED)
 public class DrawerAppearanceTest {
     private static final String TARGET = "com.example.player/.MusicAlias";
+
+    @Test public void identicalCachedIconSkipsRebindingButReplacedPreviewIsRestored() {
+        Context app = RuntimeEnvironment.getApplication();
+        AppCatalog catalog = AppCatalog.get(app);
+        ImageView view = new ImageView(app);
+        LruCache<String, Bitmap> cache = getField(catalog, "icons");
+        String key = "com.example.player:0:0:" + TARGET + ":48";
+        Bitmap icon = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
+        cache.put(key, icon);
+        catalog.bindIcon(view, TARGET, 48);
+        BitmapDrawable first = (BitmapDrawable) view.getDrawable();
+        assertSame(icon, first.getBitmap());
+        for (int i = 0; i < 100; ++i) catalog.bindIcon(view, TARGET, 48);
+        assertSame(first, view.getDrawable());
+        view.setImageDrawable(new ColorDrawable(0xff000000));
+        catalog.bindIcon(view, TARGET, 48);
+        assertSame(icon, ((BitmapDrawable) view.getDrawable()).getBitmap());
+        Bitmap replacement = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
+        cache.put(key, replacement);
+        catalog.bindIcon(view, TARGET, 48);
+        assertSame(replacement, ((BitmapDrawable) view.getDrawable()).getBitmap());
+    }
 
     @Test public void repeatedInsetsSettleAndRealResizeStillApplies() {
         FrameLayout host = new FrameLayout(RuntimeEnvironment.getApplication());
