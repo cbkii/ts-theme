@@ -773,7 +773,7 @@ claim_task_unique() {
   else
     claim_task=$(run_bridge status "$PKG" 0 2>/dev/null) || return 1
   fi
-  read -r claim_kind claim_id claim_stack claim_display claim_mode claim_bounds claim_top claim_pip <<EOF_CLAIM
+  read -r claim_kind claim_id claim_stack claim_display _ _ claim_top _ <<EOF_CLAIM
 $claim_task
 EOF_CLAIM
   [ "$claim_kind" = FOUND ] && [ "$claim_id" = "$TASK_ID" ] && [ "$claim_display" = 0 ] &&
@@ -807,7 +807,8 @@ reacquire_retained_task() {
     *) fail TASK_OBSERVATION_UNCERTAIN ;;
   esac
   recent_task=${recent_record#RECENT }
-  valid_uint "$recent_task" && [ "$recent_task" -gt 0 ] || fail TASK_OBSERVATION_UNCERTAIN
+  valid_uint "$recent_task" || fail TASK_OBSERVATION_UNCERTAIN
+  [ "$recent_task" -gt 0 ] || fail TASK_OBSERVATION_UNCERTAIN
   [ "$retained_hint" = 0 ] || [ "$recent_task" = "$retained_hint" ] || fail TASK_REPLACED
   [ -n "$retained_state" ] || claim_cold_launch
   PHASE=reacquire
@@ -824,8 +825,8 @@ reacquire_retained_task() {
       esac
       # Restore only the earlier claim. Do not fall through to a second launch.
       if [ -n "$retained_state" ]; then
-        printf '%s\n' "$retained_state" > "$launch_marker/state.$$" &&
-          mv "$launch_marker/state.$$" "$launch_marker/state" || fail LAUNCH_JOURNAL_FAILED
+        printf '%s\n' "$retained_state" > "$launch_marker/state.$$" || fail LAUNCH_JOURNAL_FAILED
+        mv "$launch_marker/state.$$" "$launch_marker/state" || fail LAUNCH_JOURNAL_FAILED
       else
         clear_launch_claim
         clear_automatic_refusal
@@ -1344,8 +1345,10 @@ case "$action" in
     # returned as a pre-dispatch miss eligible for a second focus or resize.
     PHASE=focus-readback
     read_task_once "$PKG" "$hint" || fail ROOT_TRANSACTION_UNCERTAIN
-    [ "$TASK_ID" = "$hint" ] && [ "$DISPLAY_ID" = 0 ] && [ "$WINDOWING_MODE" = 5 ] &&
-      [ "$TASK_BOUNDS" = "$expected" ] || fail ROOT_TRANSACTION_UNCERTAIN
+    if [ "$TASK_ID" != "$hint" ] || [ "$DISPLAY_ID" != 0 ] || [ "$WINDOWING_MODE" != 5 ] ||
+       [ "$TASK_BOUNDS" != "$expected" ]; then
+      fail ROOT_TRANSACTION_UNCERTAIN
+    fi
     require_map_activity
     TRANSACTION=1
     PHASE=visibility
