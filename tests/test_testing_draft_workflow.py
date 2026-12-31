@@ -1,3 +1,5 @@
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -10,11 +12,23 @@ HELPER = (ROOT / "scripts/ci/build-launcher-testing-input.sh").read_text(encodin
 
 
 class TestingDraftWorkflowTests(unittest.TestCase):
-    def test_fixed_release_title_and_version_contract_are_unchanged(self):
+    def test_latest_code_and_trusted_checkouts(self):
+        script = ROOT / "scripts/ci/testing_version.py"
+        cmd = [sys.executable, "-I", str(script)]
+        self.assertEqual(subprocess.check_output(cmd + ["v1.1.0"], text=True).strip(), "1001000")
+        for invalid in ("", "v1.0", "v1.1.0-rc1", "v1.1.0\nBAD=1", "v2100.0.0"):
+            self.assertNotEqual(subprocess.run(cmd + [invalid], capture_output=True).returncode, 0)
+        for workflow in (DRAFT, PUBLISH):
+            self.assertIn("releases/latest", workflow)
+        self.assertLess(DRAFT.index("orchestrator/scripts/ci/testing_version.py"), DRAFT.index("Checkout requested source"))
+        self.assertIn("publisher-tools/scripts/ci/testing_version.py", PUBLISH)
+        self.assertIn("versionCode='$TS18_TESTING_VERSION_CODE'", PUBLISH)
+
+    def test_fixed_draft_title_and_stable_version_code(self):
         self.assertIn("TEST_RELEASE_TITLE: 000 Testing Only Version", PUBLISH)
         self.assertIn("TEST_RELEASE_TAG: 000-testing-only", PUBLISH)
         self.assertIn('version_name="0.0.0-testing"', HELPER)
-        self.assertIn('version_code="999999"', HELPER)
+        self.assertIn('version_code="${TS18_TESTING_VERSION_CODE:?Latest stable version code required}"', HELPER)
 
     def test_refresh_is_explicit_not_every_successful_validate_run(self):
         self.assertNotIn("workflow_run:", DRAFT)

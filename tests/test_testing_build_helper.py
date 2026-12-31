@@ -98,6 +98,7 @@ class TestingBuildHelperTests(unittest.TestCase):
             env = os.environ.copy()
             env.update(
                 {
+                    "TS18_TESTING_VERSION_CODE": "1001000",
                     "PATH": f"{fakebin}:{env['PATH']}",
                     "GRADLE_CMD": str(gradle),
                     "RUNNER_TEMP": str(temp / "runner"),
@@ -136,7 +137,7 @@ class TestingBuildHelperTests(unittest.TestCase):
             self.assertEqual(metadata["pr_number"], "11")
             self.assertEqual(metadata["trigger_type"], "pr-comment-command")
             self.assertEqual(metadata["testing_version_name"], "0.0.0-testing")
-            self.assertEqual(metadata["testing_version_code"], "999999")
+            self.assertEqual(metadata["testing_version_code"], "1001000")
             self.assertEqual(metadata["build_run_id"], "12345")
 
 

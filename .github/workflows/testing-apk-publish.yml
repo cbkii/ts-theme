@@ -68,6 +68,16 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Resolve TESTING code from the latest stable release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          code="$(python3 -I publisher-tools/scripts/ci/testing_version.py "$tag")"
+          echo "TS18_TESTING_VERSION_CODE=$code" >> "$GITHUB_ENV"
+
       - name: Validate minimal hand-off envelope
         shell: bash
         env:
@@ -87,7 +97,7 @@ jobs:
           grep -Eq '^source_sha=[0-9a-f]{40}$' incoming/BUILD_INFO.txt
           grep -Eq '^built_sha=[0-9a-f]{40}$' incoming/BUILD_INFO.txt
           grep -Fxq 'testing_version_name=0.0.0-testing' incoming/BUILD_INFO.txt
-          grep -Fxq 'testing_version_code=999999' incoming/BUILD_INFO.txt
+          test "$(sed -n 's/^testing_version_code=//p' incoming/BUILD_INFO.txt)" = "$TS18_TESTING_VERSION_CODE"
           recorded_run="$(sed -n 's/^build_run_id=//p' incoming/BUILD_INFO.txt | head -n 1)"
           [[ "$recorded_run" == "$SOURCE_RUN_ID" ]] || {
             echo "::error::BUILD_INFO build_run_id '$recorded_run' does not match source artifact run '$SOURCE_RUN_ID'."
@@ -162,6 +172,11 @@ jobs:
             --out "outgoing/$install_name" \
             incoming/launcher-release.apk
 
+          aapt="$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt"
+          badging="$("$aapt" dump badging "outgoing/$install_name" | sed -n '1p')"
+          grep -Fq "package: name='com.cbkii.ts18launcher'" <<< "$badging"
+          grep -Fq "versionCode='$TS18_TESTING_VERSION_CODE'" <<< "$badging"
+          grep -Fq "versionName='0.0.0-testing'" <<< "$badging"
           "$apksigner" verify --verbose "outgoing/$debug_name"
           "$apksigner" verify --verbose --print-certs "outgoing/$install_name" \
             | tee "outgoing/$signer_name"

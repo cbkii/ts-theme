@@ -165,6 +165,7 @@ jobs:
       - name: Exercise shared fixed-version TESTING launcher build
         shell: bash
         env:
+          TS18_TESTING_VERSION_CODE: "1001000"
           TESTING_SOURCE_KIND: validate
           TESTING_REQUESTED_SOURCE: ${{ github.event.pull_request.head.ref || github.ref_name }}
           TESTING_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -182,7 +183,7 @@ jobs:
           test -s "$RUNNER_TEMP/testing-input/launcher-debug.apk"
           test -s "$RUNNER_TEMP/testing-input/launcher-release.apk"
           grep -Fxq 'testing_version_name=0.0.0-testing' "$RUNNER_TEMP/testing-input/BUILD_INFO.txt"
-          grep -Fxq 'testing_version_code=999999' "$RUNNER_TEMP/testing-input/BUILD_INFO.txt"
+          grep -Fxq 'testing_version_code=1001000' "$RUNNER_TEMP/testing-input/BUILD_INFO.txt"
           SOURCE_SHA="$TESTING_SOURCE_SHA"
           validate_run_id=$GITHUB_RUN_ID
           grep -Fxq "source_sha=$SOURCE_SHA" "$RUNNER_TEMP/testing-input/BUILD_INFO.txt"

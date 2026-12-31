@@ -19,7 +19,8 @@ test -f launcher/build.gradle.kts || {
 : "${ANDROID_SDK_ROOT:?ANDROID_SDK_ROOT must be set}"
 
 version_name="0.0.0-testing"
-version_code="999999"
+version_code="${TS18_TESTING_VERSION_CODE:?Latest stable version code required}"
+[[ "$version_code" =~ ^[1-9][0-9]{0,9}$ ]] && (( version_code < 2100000000 )) || exit 1
 keystore_file="${TS_THEME_KEYSTORE_FILE:-$RUNNER_TEMP/temporary-testing-validation.jks}"
 keystore_password="${KEYSTORE_PASSWORD:-temporary-testing-validation}"
 key_alias="${KEY_ALIAS:-temporary-testing-validation}"
