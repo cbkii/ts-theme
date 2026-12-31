@@ -239,6 +239,16 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Resolve TESTING code from the latest stable release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          code="$(python3 -I orchestrator/scripts/ci/testing_version.py "$tag")"
+          echo "TS18_TESTING_VERSION_CODE=$code" >> "$GITHUB_ENV"
+
       - name: Checkout requested source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -267,7 +277,7 @@ jobs:
           test -x "$sdkmanager"
           "$sdkmanager" "platforms;android-29" "build-tools;36.0.0" >/dev/null
 
-      - name: Build debug and fixed-version TESTING APKs
+      - name: Build debug and stable-code TESTING APKs
         shell: bash
         env:
           TESTING_SOURCE_KIND: ${{ needs.resolve-request.outputs.source_kind }}

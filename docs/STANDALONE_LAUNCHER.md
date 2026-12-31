@@ -29,7 +29,7 @@ The workflow builds the exact requested repository source with read-only permiss
 
 The draft retains the **two newest successfully published snapshot groups**. Each group has uniquely named TESTING and DEBUG APKs plus BUILD_INFO, signer and checksum metadata. The release notes are authoritative for the snapshot PR, PR head, base at request, actual built SHA, trigger, actor and workflow run. If a PR has moved since an older snapshot, the notes show both the snapshot head and the current PR head without invalidating the older APK.
 
-All TESTING APKs deliberately retain `versionName=0.0.0-testing` and `versionCode=999999` so they stay in one reinstall/update lane. Commits predating the standalone launcher naturally cannot produce its APK.
+TESTING keeps `versionName=0.0.0-testing`. New TESTING builds use the version code of the Latest stable release. A matching signer allows same-code replacement in either direction when data formats are compatible. A new stable release advances the code. Use the APK hash and source revision to identify each build.
 
 Request a TESTING snapshot at a meaningful install/device-test checkpoint, especially before exact TS18 physical validation of changed map, media/radio, HOME/lifecycle, SystemUI/geometry, root/integration or OEM-specific behaviour; when reproducing a device-only defect; when handing a build to a physical tester; or before a risky follow-up change where preserving the current known build is useful. Docs-only or incidental changes normally need only Validate.
 

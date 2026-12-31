@@ -1,5 +1,9 @@
 # TS18 Dashboard
 
+## First stable release · [TS18 Launcher 1.1.0](https://github.com/cbkii/ts-theme/releases/latest)
+
+Install the standalone launcher APK on Android 10 and open it before selecting it as HOME. Keep the original launcher available for recovery. The dashboard integrates [Organic Maps In-Car](https://github.com/cbkii/organicmaps/releases/latest), [Auxio-TS](https://github.com/cbkii/Auxio-TS/releases/latest) and an existing NavRadio+ installation. Navigation speech and music levels are controlled in Maps and Auxio.
+
 Start with the [documentation index](docs/README.md). It identifies current guides, historical evidence and the integration branch to inspect before a release review; old PR handoffs are not current build provenance.
 
 Android dashboard development for CB's Topway TS18 (Android 10/API 29, 1280 x 720).
@@ -153,7 +157,7 @@ The fixed draft **000 Testing Only Version** is an explicit development/physical
 - comment `/testing-apk` in the PR conversation;
 - run **Refresh Testing APK Draft** manually from the default branch and set `source_to_build` to a PR number, branch, tag or commit SHA.
 
-Commit/comment commands also ensure the PR carries the `testing-apk` label. The draft retains the two newest successfully published snapshot groups, each with distinct TESTING/DEBUG APKs and metadata. Its human-readable release notes identify the PR, snapshot head, actual built SHA, trigger and workflow run for each APK. All TESTING APKs deliberately keep `versionName=0.0.0-testing` and `versionCode=999999`.
+Commit/comment commands also ensure the PR carries the `testing-apk` label. The draft retains the two newest successfully published snapshot groups, each with distinct TESTING/DEBUG APKs and metadata. Its human-readable release notes identify the PR, snapshot head, actual built SHA, trigger and workflow run for each APK. TESTING keeps `versionName=0.0.0-testing`. New TESTING builds use the version code of the Latest stable release. A matching signer allows same-code replacement in either direction when data formats are compatible. A new stable release advances the code. Use the APK hash and source revision to identify each build.
 
 Request a TESTING snapshot when an installable build is needed for exact TS18 physical validation or another meaningful engineering checkpoint; ordinary CI remains the right path for incidental commits that do not need device installation.
 
